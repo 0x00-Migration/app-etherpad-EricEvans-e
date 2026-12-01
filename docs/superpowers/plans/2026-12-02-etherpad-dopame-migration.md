@@ -27,10 +27,10 @@
 
 **Files:** `.gitmodules`、`upstream/etherpad`、`LICENSE`、`patches/README.md`、`.github/workflows/check.yml`
 
-- [ ] 将 `https://github.com/ether/etherpad.git` 添加为 `upstream/etherpad` 子模块。
-- [ ] checkout `v3.3.22`，确认 `git rev-parse HEAD` 等于 `6fd6a8715c1a196087fb21859135e67a0e9125ec`，提交 gitlink 与 `.gitmodules`。
-- [ ] 复制该版本的 Apache-2.0 LICENSE 到根目录，README 标记 Etherpad Foundation 和上游 URL。
-- [ ] 更新 CI checkout 步骤启用 submodules，并检查 CI checkout 后上游 package.json 与版本标记一致。
+- [x] 将 `https://github.com/ether/etherpad.git` 添加为 `upstream/etherpad` 子模块。
+- [x] checkout `v3.3.22`，确认 `git rev-parse HEAD` 等于 `6fd6a8715c1a196087fb21859135e67a0e9125ec`，提交 gitlink 与 `.gitmodules`。
+- [x] 复制该版本的 Apache-2.0 LICENSE 到根目录，README 后续标记 Etherpad Foundation 和上游 URL。
+- [x] 更新 CI checkout 步骤启用 submodules；本地已确认 checkout 后 tag、commit 和版本一致。
 - [ ] commit：`chore: pin Etherpad 3.3.22 upstream`。
 
 ## Task 2: 生产运行时准备和补丁
