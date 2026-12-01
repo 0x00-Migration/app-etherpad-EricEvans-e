@@ -1,22 +1,87 @@
 <!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="color-scheme" content="light dark" />
-    <title>My App</title>
-    <style>
-      :root { color-scheme: light dark }
-      body { margin: 0; padding: 32px; font: 15px/1.5 system-ui, sans-serif; color: #1f1d26; background: #f6f5fa }
-      h1 { margin: 0 0 8px; font-size: 22px }
-      @media (prefers-color-scheme: dark) {
-        body { color: #e8e6f0; background: #1f1d26 }
-      }
-    </style>
-  </head>
-  <body>
-    <h1>My App</h1>
-    <p data-i18n="intro"></p>
-    <p id="status"></p>
-    <script type="module" src="./src/main.js"></script>
-  </body>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Etherpad for Dopame</title>
+  <link rel="stylesheet" href="/app.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <main class="shell">
+    <section id="home-panel" class="panel home-panel">
+      <h1>实时协作文档</h1>
+      <form id="create-form" class="create-form">
+        <label for="pad-name">Pad 名称</label>
+        <div class="create-row">
+          <input id="pad-name" name="padName" maxlength="64" autocomplete="off">
+          <button class="primary" type="submit">新建 Pad</button>
+        </div>
+        <p id="home-error" class="error" role="alert"></p>
+      </form>
+      <div id="recent-pads" class="recent-pads" hidden>
+        <h2>最近打开</h2>
+        <ul id="recent-list"></ul>
+      </div>
+    </section>
+
+    <section id="editor-panel" class="panel editor-panel" hidden>
+      <header class="editor-header">
+        <div>
+          <h1 id="pad-title"></h1>
+          <p id="sync-status" class="sync-status" role="status">正在连接…</p>
+        </div>
+        <button id="new-pad" type="button">返回</button>
+      </header>
+
+      <section class="toolbar" aria-label="编辑和 Pad 工具">
+        <button type="button" data-command="bold" aria-label="加粗"><strong>B</strong></button>
+        <button type="button" data-command="italic" aria-label="斜体"><em>I</em></button>
+        <button type="button" data-command="insertUnorderedList" aria-label="无序列表">• 列表</button>
+        <button type="button" data-command="insertOrderedList" aria-label="有序列表">1. 列表</button>
+        <span class="toolbar-spacer"></span>
+        <button id="open-history" type="button">历史回放</button>
+        <button id="export-html" type="button">导出 HTML</button>
+        <button id="export-text" type="button">导出纯文本</button>
+        <button id="open-second-window" type="button">在另一窗口打开</button>
+      </section>
+
+      <div id="editor" class="document-editor" role="textbox" aria-label="文档正文"
+        aria-multiline="true" contenteditable="true" spellcheck="true"></div>
+
+      <section id="history-panel" class="subpanel" hidden>
+        <div class="subpanel-heading">
+          <h2>历史版本</h2>
+          <button id="restore-revision" type="button" disabled>恢复此版本</button>
+          <button id="close-history" class="quiet" type="button" aria-label="关闭历史版本">关闭</button>
+        </div>
+        <label for="revision-slider">时间滑块</label>
+        <input id="revision-slider" type="range" min="0" max="0" value="0">
+        <p id="revision-label" class="muted">暂无历史版本</p>
+        <div id="revision-preview" class="revision-preview" aria-label="历史版本预览"></div>
+      </section>
+
+      <section id="export-panel" class="subpanel" hidden>
+        <div class="subpanel-heading">
+          <h2 id="export-title">导出预览</h2>
+          <button id="download-export" type="button">下载文件</button>
+          <button id="close-export" class="quiet" type="button" aria-label="关闭导出预览">关闭</button>
+        </div>
+        <p id="export-status" role="status"></p>
+        <pre id="export-preview" class="export-preview"></pre>
+      </section>
+
+      <section class="chat-panel" aria-label="Pad 聊天">
+        <div class="subpanel-heading"><h2>Pad 聊天</h2></div>
+        <ol id="chat-messages" class="chat-messages" aria-live="polite"></ol>
+        <form id="chat-form" class="chat-form">
+          <label class="visually-hidden" for="chat-message">聊天消息</label>
+          <input id="chat-message" maxlength="4000" placeholder="输入消息…" autocomplete="off">
+          <button class="primary" type="submit">发送</button>
+        </form>
+        <p id="chat-error" class="error" role="alert"></p>
+      </section>
+    </section>
+  </main>
+</body>
 </html>

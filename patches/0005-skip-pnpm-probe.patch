@@ -1,0 +1,11 @@
+diff --git a/src/static/js/pluginfw/plugins.ts b/src/static/js/pluginfw/plugins.ts
+--- a/src/static/js/pluginfw/plugins.ts
++++ b/src/static/js/pluginfw/plugins.ts
+@@ -27,6 +27,7 @@
+ // air-gapped/firewalled installs (ether/etherpad#7911). We only want to read
+ // the local version here, never to self-provision a different one.
+ (async () => {
++  if (process.env.ACDE_APP_DATA) return;
+   try {
+     const version = await runCmd(['pnpm', '--version'],
+         {stdio: [null, 'string'], env: {...process.env, pnpm_config_pm_on_fail: 'ignore'}});

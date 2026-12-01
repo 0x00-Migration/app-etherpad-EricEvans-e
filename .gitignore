@@ -1,2 +1,8 @@
 node_modules/
 .acde/
+/public/etherpad-runtime/
+/public/index.html
+/public/app.js
+/public/app.css
+/public/etherpad-ui/
+/public/.etherpad-package-*/

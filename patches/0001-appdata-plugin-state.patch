@@ -1,0 +1,34 @@
+diff --git a/src/static/js/pluginfw/installer.ts b/src/static/js/pluginfw/installer.ts
+--- a/src/static/js/pluginfw/installer.ts
++++ b/src/static/js/pluginfw/installer.ts
+@@ -35,9 +35,16 @@
+ const logger = log4js.getLogger('plugins');
+ const npmRegistry = 'https://registry.npmjs.org';
+ 
+-export const pluginInstallPath = path.join(settings.root, 'src','plugin_packages');
+-export const node_modules = path.join(findEtherpadRoot(),'src', 'node_modules');
++const appDataRoot = process.env.ACDE_APP_DATA;
++export const pluginInstallPath = appDataRoot
++  ? path.join(appDataRoot, 'plugin_packages')
++  : path.join(settings.root, 'src','plugin_packages');
++export const node_modules = appDataRoot
++  ? path.join(appDataRoot, 'node_modules')
++  : path.join(findEtherpadRoot(),'src', 'node_modules');
+ 
+-export const installedPluginsPath = path.join(settings.root, 'var/installed_plugins.json');
++export const installedPluginsPath = appDataRoot
++  ? path.join(appDataRoot, 'var', 'installed_plugins.json')
++  : path.join(settings.root, 'var/installed_plugins.json');
+ 
+ const onAllTasksFinished = async () => {
+diff --git a/src/static/js/pluginfw/LinkInstaller.ts b/src/static/js/pluginfw/LinkInstaller.ts
+--- a/src/static/js/pluginfw/LinkInstaller.ts
++++ b/src/static/js/pluginfw/LinkInstaller.ts
+@@ -31,6 +31,6 @@
+     this.livePluginManager = new PluginManager({
+       pluginsPath: pluginInstallPath,
+       hostRequire: undefined,
+-      cwd: path.join(settings.root, 'src')
++      cwd: process.env.ACDE_APP_DATA || path.join(settings.root, 'src')
+     });
+     this.dependenciesMap = new Map();

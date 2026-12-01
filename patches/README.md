@@ -1,3 +1,13 @@
 # Etherpad runtime patches
 
-Patch files in this directory are applied to the generated production deployment under `public/etherpad-runtime` during preparation. They do not modify the pinned `upstream/etherpad` submodule. Keep patches focused, document the reason and upstream paths they change, and verify each patch applies from a clean v3.3.22 deployment.
+`scripts/prepare-etherpad.mjs` applies these files to the production deployment in filename order. `upstream/etherpad` remains pinned at v3.3.22.
+
+| Patch | Purpose |
+| --- | --- |
+| `0001-appdata-plugin-state.patch` | Store plugin packages, links and the manifest under `ACDE_APP_DATA`. |
+| `0002-appdata-minify-cache.patch` | Resolve static inputs in the runtime tree and create the JS cache directory under application data. |
+| `0003-load-server-as-module.patch` | Load the Etherpad server through the adapter's TypeScript module loader. |
+| `0004-dopame-editor-api.patch` | Register the editor routes with the upstream Express server. |
+| `0005-skip-pnpm-probe.patch` | Skip the informational pnpm probe in the packaged backend. |
+| `0006-shared-service-socket.patch` | Bind the shared Dopame OS worker to its private Unix socket and support the embedded preview gateway. |
+| `0007-html-attributed-text.patch` | Expose Etherpad's HTML conversion as attributed text so the adapter can merge revisions. |

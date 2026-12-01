@@ -1,14 +1,13 @@
 {
-  "name": "my-app",
+  "name": "etherpad",
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "acdev dev",
-    "build": "acdev build",
-    "check": "acdev check"
+    "dev": "bun run prepare:runtime && acdev dev",
+    "build": "bun run prepare:runtime && acdev build",
+    "check": "acdev check",
+    "prepare:runtime": "node scripts/prepare-etherpad.mjs"
   },
-  "devDependencies": {
-    "@acde/api": "https://pkgs.dopame.ai/acdev/0.1.3/acde-api-0.1.3.tar.gz"
-  },
-  "packageManager": "bun@1.4.5"
+  "packageManager": "bun@1.4.5",
+  "version": "1.0.0"
 }

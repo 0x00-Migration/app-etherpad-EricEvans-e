@@ -1,0 +1,162 @@
+import {execFileSync, spawnSync} from 'node:child_process'
+import {createHash, randomUUID} from 'node:crypto'
+import {createReadStream} from 'node:fs'
+import fs from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import {finished} from 'node:stream/promises'
+
+const projectRoot = path.resolve(import.meta.dirname, '..')
+const upstream = path.join(projectRoot, 'upstream', 'etherpad')
+const publicRoot = path.join(projectRoot, 'public')
+const version = '3.3.22'
+const archiveFormat = 2
+const revision = '6fd6a8715c1a196087fb21859135e67a0e9125ec'
+const marker = '.dopame-etherpad-runtime.json'
+const generatedBy = 'scripts/prepare-etherpad.mjs'
+
+function git(args, cwd = projectRoot) {
+  return execFileSync('git', args, {cwd, encoding: 'utf8', windowsHide: true}).trim()
+}
+
+function pnpm(args) {
+  let command = 'corepack'
+  let commandArgs = ['pnpm', ...args]
+  if (process.platform === 'win32') {
+    // Node cannot execute a .cmd shim directly. Resolve Corepack's companion JS file.
+    const shim = execFileSync('where.exe', ['corepack.cmd'], {encoding: 'utf8', windowsHide: true})
+      .split(/\r?\n/)[0]
+    command = process.execPath
+    commandArgs = [path.join(path.dirname(shim), 'node_modules', 'corepack', 'dist', 'corepack.js'), ...commandArgs]
+  }
+  const result = spawnSync(command, commandArgs, {cwd: upstream, stdio: 'inherit', windowsHide: true})
+  if (result.error) throw result.error
+  if (result.status !== 0) throw new Error(`pnpm ${args[0]} failed with status ${result.status}`)
+}
+
+async function checkedRemove(parent, name) {
+  const realParent = await fs.realpath(parent)
+  const target = path.join(realParent, name)
+  const stat = await fs.lstat(target)
+  if (stat.isSymbolicLink() || !stat.isDirectory() || path.dirname(await fs.realpath(target)) !== realParent) {
+    throw new Error(`Refusing to remove unexpected directory ${target}`)
+  }
+  await fs.rm(target, {recursive: true, maxRetries: 3})
+}
+
+async function publishArchive(staged) {
+  const destination = path.join(publicRoot, 'etherpad-runtime')
+  const backupName = `.etherpad-runtime-${randomUUID()}`
+  const backup = path.join(publicRoot, backupName)
+  const stat = await fs.lstat(destination).catch((error) => {
+    if (error.code !== 'ENOENT') throw error
+  })
+  if (stat) {
+    if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error(`Unexpected runtime path: ${destination}`)
+    const previous = JSON.parse(await fs.readFile(path.join(destination, marker), 'utf8'))
+    if (previous.generatedBy !== generatedBy) throw new Error(`Refusing to replace unmanaged files in ${destination}`)
+    await fs.rename(destination, backup)
+  }
+  try {
+    await fs.rename(staged, destination)
+  } catch (error) {
+    if (stat) await fs.rename(backup, destination)
+    throw error
+  }
+  if (stat) await checkedRemove(publicRoot, backupName)
+}
+
+async function hashFile(filename) {
+  const hash = createHash('sha256')
+  const stream = createReadStream(filename)
+  stream.on('data', (chunk) => hash.update(chunk))
+  await finished(stream)
+  return hash.digest('hex')
+}
+
+async function prepare() {
+  const manifestFile = path.join(upstream, 'src', 'package.json')
+  const manifest = JSON.parse(await fs.readFile(manifestFile, 'utf8'))
+  if (manifest.version !== version || git(['rev-parse', 'HEAD'], upstream) !== revision) {
+    throw new Error('Run git submodule update --init --recursive to check out the pinned Etherpad release')
+  }
+  if (git(['status', '--porcelain', '--untracked-files=no'], upstream)) {
+    throw new Error('The Etherpad submodule contains local changes')
+  }
+
+  await fs.mkdir(publicRoot, {recursive: true})
+  if ((await fs.lstat(publicRoot)).isSymbolicLink()) throw new Error('The public directory must be inside the project')
+  const patches = (await fs.readdir(path.join(projectRoot, 'patches'))).filter((name) => name.endsWith('.patch')).sort()
+  const fingerprint = createHash('sha256').update(JSON.stringify([archiveFormat, revision, process.platform, process.arch]))
+  for (const name of [...patches.map((name) => `patches/${name}`), 'LICENSE']) {
+    fingerprint.update(name).update(await fs.readFile(path.join(projectRoot, name)))
+  }
+  const inputDigest = fingerprint.digest('hex')
+  const runtimeDir = path.join(publicRoot, 'etherpad-runtime')
+  let current
+  try {
+    current = JSON.parse(await fs.readFile(path.join(runtimeDir, marker), 'utf8'))
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error
+  }
+  if (current?.inputDigest !== inputDigest) {
+    await buildArchive(patches, inputDigest)
+  } else {
+    await fs.access(path.join(runtimeDir, 'runtime.tar.gz'))
+    console.log(`Reusing Etherpad ${version} archive`)
+  }
+
+  const ui = path.join(publicRoot, 'etherpad-ui')
+  await fs.mkdir(ui, {recursive: true})
+  for (const [file, source] of Object.entries({
+    'index.html': 'index.html', 'app.js': 'src/main.js', 'app.css': 'src/main.css',
+    'dopame-routes.cjs': 'adapter/dopame-routes.cjs', 'changeset.cjs': 'adapter/changeset.cjs',
+  })) {
+    await fs.copyFile(path.join(projectRoot, source), path.join(ui, file))
+  }
+}
+
+async function buildArchive(patches, inputDigest) {
+  const tempRoot = await fs.realpath(os.tmpdir())
+  const stage = await fs.mkdtemp(path.join(tempRoot, 'etherpad-runtime-'))
+  try {
+    pnpm(['install', '--frozen-lockfile'])
+    const deployed = path.join(stage, 'deploy')
+    pnpm(['--filter', 'ep_etherpad-lite', 'deploy', '--prod', '--config.node-linker=hoisted', deployed])
+    const tree = path.join(stage, 'tree')
+    await fs.mkdir(tree)
+    const src = path.join(tree, 'src')
+    await fs.rename(deployed, src)
+    await fs.rename(path.join(src, 'node_modules'), path.join(tree, 'node_modules'))
+    await fs.copyFile(path.join(projectRoot, 'LICENSE'), path.join(tree, 'LICENSE'))
+    for (const name of patches) {
+      // The staging tree lives outside the repository, so apply operates directly on its files.
+      git(['-c', 'core.autocrlf=false', 'apply', path.join(projectRoot, 'patches', name)], tree)
+      console.log(`Applied patches/${name}`)
+    }
+
+    const staged = await fs.mkdtemp(path.join(publicRoot, '.etherpad-package-'))
+    const stagedName = path.basename(staged)
+    try {
+      const archive = path.join(staged, 'runtime.tar.gz')
+      execFileSync('tar', ['-czf', archive, '-C', tree, 'src', 'node_modules', 'LICENSE'], {stdio: 'inherit', windowsHide: true})
+      await fs.writeFile(path.join(staged, marker), JSON.stringify({
+        generatedBy, version, revision, inputDigest, platform: process.platform, arch: process.arch, sha256: await hashFile(archive),
+      }) + '\n')
+      await publishArchive(staged)
+    } catch (error) {
+      if (await fs.lstat(staged).catch((e) => { if (e.code !== 'ENOENT') throw e })) {
+        await checkedRemove(publicRoot, stagedName)
+      }
+      throw error
+    }
+    console.log(`Prepared Etherpad ${version} for ${process.platform}-${process.arch}`)
+  } finally {
+    await checkedRemove(tempRoot, path.basename(stage))
+  }
+}
+
+prepare().catch((error) => {
+  console.error(`Etherpad runtime preparation failed: ${error.message}`)
+  process.exitCode = 1
+})

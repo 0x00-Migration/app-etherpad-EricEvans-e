@@ -1,0 +1,27 @@
+diff --git a/src/node/hooks/express/specialpages.ts b/src/node/hooks/express/specialpages.ts
+--- a/src/node/hooks/express/specialpages.ts
++++ b/src/node/hooks/express/specialpages.ts
+@@ -129,6 +129,6 @@
+   const outputRaw = buildSync({
+     stdin: {
+       contents: content,
+-      resolveDir: path.join(settings.root, 'var','js'),
++      resolveDir: path.join(settings.root, 'src', 'static', 'js'),
+       loader: 'js'
+     },
+@@ -294,6 +294,6 @@
+   build({
+     stdin: {
+       contents: content,
+-      resolveDir: path.join(settings.root, 'var','js'),
++      resolveDir: path.join(settings.root, 'src', 'static', 'js'),
+       loader: 'js'
+     },
+@@ -354,5 +354,5 @@
+-  const outdir = path.join(settings.root, 'var','js')
++  const outdir = path.join(process.env.ACDE_APP_DATA || settings.root, 'var', 'js')
+   // Create the outdir if it doesn't exist
+   if (!fs.existsSync(outdir)) {
+-    fs.mkdirSync(outdir);
++    fs.mkdirSync(outdir, {recursive: true});
+   }

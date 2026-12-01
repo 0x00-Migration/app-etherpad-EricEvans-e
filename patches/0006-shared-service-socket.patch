@@ -1,0 +1,27 @@
+--- a/src/node/hooks/express.ts
++++ b/src/node/hooks/express.ts
+@@ -36,7 +36,8 @@
+     logger.info('Closing HTTP server...');
+     // Call exports.server.close() to reject new connections but don't await just yet because the
+     // Promise won't resolve until all preexisting connections are closed.
+-    const p = util.promisify(exports.server.close.bind(exports.server))();
++    const p = exports.server.listening ?
++        util.promisify(exports.server.close.bind(exports.server))() : Promise.resolve();
+     await hooks.aCallAll('expressCloseServer');
+     // Give existing connections some time to close on their own before forcibly terminating. The
+     // time should be long enough to avoid interrupting most preexisting transmissions but short
+@@ -272,7 +273,13 @@
+       socketsEvents.emit('updated');
+     });
+   });
+-  await util.promisify(exports.server.listen).bind(exports.server)(settings.port, settings.ip);
++  const listen = util.promisify(exports.server.listen).bind(exports.server);
++  const socket = process.env.DOPAME_ETHERPAD_SOCKET;
++  if (socket) {
++    await listen({path: socket});
++  } else if (!process.env.DOPAME_ETHERPAD_EMBEDDED) {
++    await listen(settings.port, settings.ip);
++  }
+   startTime.setValue(Date.now());
+   logger.info('HTTP server listening for connections');
+ };

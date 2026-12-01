@@ -24,18 +24,30 @@ jobs:
         with:
           persist-credentials: false
           submodules: recursive
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24.x
+          package-manager-cache: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
       - name: Install acdev
         run: |
           curl -fsSL https://pkgs.dopame.ai/acdev/install.sh | sh -s -- --version "$ACDEV_VERSION" --no-modify-path
           echo "$HOME/.acdev/bin" >> "$GITHUB_PATH"
       - run: acdev --version
       - run: bun install --frozen-lockfile
+      - run: node scripts/prepare-etherpad.mjs
+      - run: node --test tests/backend-data.test.mjs tests/prepare-etherpad.test.mjs
       - run: acdev check --platform linux
       - run: acdev build
+      - run: acdev test tests/etherpad.e2e.ts --bail --timeout 180000
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: package-${{ github.sha }}
-          path: .acde/
+          path: |
+            .acde/package.json
+            .acde/backend/
+            .acde/web/
           include-hidden-files: true
           retention-days: 30
