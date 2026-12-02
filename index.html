@@ -14,8 +14,9 @@
       <form id="create-form" class="create-form">
         <label for="pad-name">Pad 名称</label>
         <div class="create-row">
-          <input id="pad-name" name="padName" maxlength="64" autocomplete="off">
+          <input id="pad-name" name="padName" maxlength="512" autocomplete="off" placeholder="Pad 名称或分享链接">
           <button class="primary" type="submit">新建 Pad</button>
+          <button id="open-shared-pad" type="submit">打开分享链接</button>
         </div>
         <p id="home-error" class="error" role="alert"></p>
       </form>
@@ -105,9 +106,11 @@
         <div id="export-actions" class="export-actions">
           <button id="export-html" type="button">导出 HTML</button>
           <button id="export-text" type="button">导出纯文本</button>
-          <label for="import-file">导入 HTML 或纯文本</label>
-          <input id="import-file" type="file" accept=".html,.htm,.txt,text/html,text/plain">
-          <button id="import-file-button" type="button" disabled>导入文件</button>
+          <div id="import-actions" class="export-actions">
+            <label for="import-file">导入 HTML 或纯文本</label>
+            <input id="import-file" type="file" accept=".html,.htm,.txt,text/html,text/plain">
+            <button id="import-file-button" type="button" disabled>导入文件</button>
+          </div>
         </div>
         <p id="export-status" role="status"></p>
         <pre id="export-preview" class="export-preview is-hidden"></pre>

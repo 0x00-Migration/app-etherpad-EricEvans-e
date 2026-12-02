@@ -212,6 +212,12 @@ module.exports = (app, settings) => {
     res.json({padId, readOnlyId: null})
   })
 
+  route(app, 'get', '/dopame/api/read-only/:readOnlyId', async (req, res) => {
+    const context = await resolvePadContext(req.params.readOnlyId)
+    if (!context.readOnlyId || !await pads.doesPadExist(context.padId)) throw new Error('Read-only Pad does not exist')
+    res.json(context)
+  })
+
   route(app, 'get', '/dopame/api/pads/:padId', async (req, res) => {
     if (!validPadId(req.params.padId)) throw new Error('Invalid pad name')
     const padId = req.params.padId

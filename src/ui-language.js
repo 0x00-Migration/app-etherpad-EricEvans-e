@@ -2,7 +2,10 @@ const uiLanguage = (() => {
   const english = new Map(Object.entries({
     '实时协作文档': 'Collaborative text editor',
     'Pad 名称': 'Pad name',
+    'Pad 名称或分享链接': 'Pad name or share link',
     '新建 Pad': 'New Pad',
+    '打开分享链接': 'Open share link',
+    '请输入有效的 Etherpad 分享链接。': 'Enter a valid Etherpad share link.',
     '最近打开': 'Recently opened',
     'Pad 工具栏': 'Pad toolbar',
     '格式工具栏': 'Formatting toolbar',

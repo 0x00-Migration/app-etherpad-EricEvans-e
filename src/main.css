@@ -75,6 +75,8 @@ button.danger:hover { background: #bc1e2e; }
 .create-form { margin-top: 30px; }
 .create-form label,.subpanel label { display: block; margin-bottom: 8px; font-weight: 650; }
 .create-row,.chat-form { display: flex; gap: 10px; }
+.create-row { flex-wrap: wrap; }
+.create-row #pad-name { flex-basis: 12rem; }
 .create-row input,.chat-form input,.setting-field input {
   min-width: 0;
   height: 44px;

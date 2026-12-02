@@ -626,6 +626,9 @@ async function openPad(padId, {readOnlyId = null, deletionToken = null} = {}) {
   state.updatesController?.abort()
   stopTimesliderPlayback()
   state.padId = name
+  editor.contentEditable = String(!state.readOnlyId)
+  setHidden($('#import-actions'), !!state.readOnlyId)
+  importFile.disabled = !!state.readOnlyId
   state.authorName = localStorage.getItem('etherpad.author-name') || 'Dopame 用户'
   state.revisionCount = pad.revisionCount
   state.baseRevision = pad.revisionCount - 1
@@ -661,11 +664,10 @@ async function openPad(padId, {readOnlyId = null, deletionToken = null} = {}) {
   const controller = new AbortController()
   state.updatesController = controller
   void refreshPad(name, controller)
-  rememberPad(name)
+  if (!state.readOnlyId) rememberPad(name)
   setWindowTitle(`${name} · Etherpad`)
   void refreshChat()
   await loadSettings()
-  editor.contentEditable = String(!state.readOnlyId)
   for (const button of document.querySelectorAll('#pad-toolbar button')) {
     button.disabled = !!state.readOnlyId && !['open-history', 'open-import-export', 'open-share', 'new-pad', 'open-users'].includes(button.id)
   }
@@ -704,15 +706,15 @@ async function openPad(padId, {readOnlyId = null, deletionToken = null} = {}) {
 
 // On first launch the bundled dependency archive is expanded into app data.
 async function waitForBackend() {
-  const submit = createForm.querySelector('button[type="submit"]')
-  submit.disabled = true
+  const submitButtons = createForm.querySelectorAll('button[type="submit"]')
+  for (const button of submitButtons) button.disabled = true
   uiLanguage.text(homeError, '正在启动 Etherpad…')
   const deadline = Date.now() + 120_000
   while (Date.now() < deadline) {
     try {
       await request('/health')
       homeError.textContent = ''
-      submit.disabled = false
+      for (const button of submitButtons) button.disabled = false
       return
     } catch {
       await new Promise((resolve) => setTimeout(resolve, 600))
@@ -723,11 +725,38 @@ async function waitForBackend() {
 
 void waitForBackend()
 
+async function openSharedPad(value) {
+  const invalidLink = () => new Error(uiLanguage.get('请输入有效的 Etherpad 分享链接。'))
+  let url
+  try { url = new URL(value, location.origin) }
+  catch { throw invalidLink() }
+  if (url.origin !== location.origin) throw invalidLink()
+  const readOnlyId = /^\/read-only\/([^/]+)$/.exec(url.pathname)?.[1]
+  if (readOnlyId) {
+    const context = await request(`/dopame/api/read-only/${readOnlyId}`)
+    await openPad(context.padId, {readOnlyId: context.readOnlyId})
+    return
+  }
+  const route = new URLSearchParams(url.hash.slice(1))
+  const padId = route.get('pad')
+  if (url.pathname !== '/' || !padId) throw invalidLink()
+  await openPad(padId)
+  if (route.get('view') === 'timeslider') {
+    const revision = route.get('rev')
+    await openTimeslider(revision !== null && /^\d+$/.test(revision) ? Number(revision) : null)
+  }
+}
+
 createForm.addEventListener('submit', async (event) => {
   event.preventDefault()
   homeError.textContent = ''
-  const padId = padNameInput.value.trim() || `pad-${Date.now().toString(36)}`
+  const value = padNameInput.value.trim()
   try {
+    if (event.submitter?.id === 'open-shared-pad' || /^(https?:\/\/|\/|#)/i.test(value)) {
+      await openSharedPad(value)
+      return
+    }
+    const padId = value || `pad-${Date.now().toString(36)}`
     const result = await request('/dopame/api/pads', {method: 'POST', body: JSON.stringify({padId, ...identity()})})
     await openPad(padId, {deletionToken: result.deletionToken})
   } catch (error) {
@@ -1371,6 +1400,7 @@ downloadButton.addEventListener('click', async () => {
 
 importFile.addEventListener('change', () => { importFileButton.disabled = !importFile.files?.length })
 importFileButton.addEventListener('click', async () => {
+  if (state.readOnlyId) return
   const file = importFile.files?.[0]
   if (!file) return
   try {
@@ -1403,6 +1433,7 @@ for (const [buttonId, panel] of [
     for (const candidate of [exportPanel, settingsPanel, sharePanel, usersPanel]) setHidden(candidate, candidate !== panel)
     if (panel === exportPanel) {
       uiLanguage.text(exportTitle, '导入/导出')
+      exportStatus.textContent = ''
       setHidden(exportActions, false)
       setHidden(exportPreview, true)
       setHidden(downloadButton, true)
@@ -1442,10 +1473,13 @@ $('#close-chat').addEventListener('click', () => {
 
 async function loadShare() {
   const {readOnlyId} = await request(padUrl('/share'))
-  state.shareReadOnlyId = readOnlyId
+  const readOnlyCheckbox = $('#share-readonly')
+  readOnlyCheckbox.disabled = !!state.readOnlyId
+  if (state.readOnlyId) readOnlyCheckbox.checked = true
+  updateCheckboxClass(readOnlyCheckbox)
   const editable = `${location.origin}/#pad=${encodeURIComponent(state.padId)}`
   const readonly = `${location.origin}/read-only/${encodeURIComponent(readOnlyId)}`
-  const url = $('#share-readonly').checked ? readonly : editable
+  const url = readOnlyCheckbox.checked ? readonly : editable
   $('#share-link').value = url
   $('#share-embed').value = `<iframe name="embed_readwrite" src="${url}" width="100%" height="400" frameborder="0"></iframe>`
 }
