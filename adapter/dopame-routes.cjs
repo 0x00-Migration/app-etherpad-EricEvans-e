@@ -29,6 +29,7 @@ module.exports = (app, settings) => {
   const readOnlyManager = coreRequire('./node/db/ReadOnlyManager.ts').default
   const serverSettings = coreRequire('./node/utils/Settings')
   const exportHtml = coreRequire('./node/utils/ExportHtml.ts')
+  const exportTxt = coreRequire('./node/utils/ExportTxt.ts')
   const changeset = coreRequire('./static/js/Changeset.ts')
   const {Builder} = coreRequire('./static/js/Builder.ts')
   const {default: AttributeMap} = coreRequire('./static/js/AttributeMap.ts')
@@ -539,16 +540,25 @@ module.exports = (app, settings) => {
   })
 
   route(app, 'get', '/dopame/api/pads/:padId/export/:format', async (req, res) => {
-    if (!validPadId(req.params.padId)) throw new Error('Invalid pad name')
-    const revision = req.query.revision == null ? undefined : String(req.query.revision)
-    if (req.params.format === 'html') {
-      const html = await exportedHtml(req.params.padId, revision)
-      res.type('html').set('Content-Disposition', `attachment; filename="${req.params.padId}.html"`).send(html)
+    const {padId, format} = req.params
+    if (!validPadId(padId)) throw new Error('Invalid pad name')
+    if (!await pads.doesPadExist(padId)) throw new Error('Pad does not exist')
+    const requestedRevision = req.query.revision
+    let revision
+    if (requestedRevision !== undefined) {
+      if (typeof requestedRevision !== 'string' || !/^\d+$/.test(requestedRevision)) throw new Error('Invalid revision number')
+      revision = Number(requestedRevision)
+      const pad = await pads.getPad(padId)
+      if (!Number.isSafeInteger(revision) || revision > pad.getHeadRevisionNumber()) throw new Error('Revision does not exist')
+    }
+    if (format === 'html') {
+      const html = await exportHtml.getPadHTMLDocument(padId, revision)
+      res.type('html').set('Content-Disposition', `attachment; filename="${padId}.html"`).send(html)
       return
     }
-    if (req.params.format === 'text') {
-      const result = await api.getText(req.params.padId, revision)
-      res.type('text/plain').set('Content-Disposition', `attachment; filename="${req.params.padId}.txt"`).send(result.text)
+    if (format === 'text') {
+      const text = await exportTxt.getPadTXTDocument(padId, revision)
+      res.type('text/plain').set('Content-Disposition', `attachment; filename="${padId}.txt"`).send(text)
       return
     }
     throw new Error('Export format must be html or text')

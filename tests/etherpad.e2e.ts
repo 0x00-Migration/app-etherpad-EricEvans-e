@@ -156,6 +156,9 @@ test('creates, formats, replays and exports a pad', {timeout: 180000}, async ({a
   const maxConcurrentHistoryRequests = await window.locator('body').evaluate((body) => (body.ownerDocument.defaultView as Window & {etherpadHistoryMaxActiveRequests: number}).etherpadHistoryMaxActiveRequests)
   assert.equal(maxConcurrentHistoryRequests, 1)
   await expect(window.getByRole('button', {name: '播放修订'})).toBeVisible()
+  await window.getByRole('button', {name: '导出此修订纯文本'}).click()
+  await expect(window.locator('#export-preview')).toContainText('* First revision retry')
+  await window.getByRole('button', {name: '关闭导入导出'}).click()
   await window.getByRole('button', {name: '播放修订'}).click()
   await expect(window.locator('#revision-label')).toHaveText(`修订 1 / 共 ${lastRevision + 1}`)
   await window.getByRole('button', {name: '暂停修订播放'}).click()
@@ -180,6 +183,10 @@ test('creates, formats, replays and exports a pad', {timeout: 180000}, async ({a
     await expect.poll(async () => readFile(target, 'utf8').catch(() => '')).toMatch(pattern)
     if (label === '导出 HTML') {
       await expect.poll(async () => readFile(target, 'utf8').catch(() => '')).toMatch(/<strong>[\s\S]*?First revision retry[\s\S]*?<\/strong>/)
+      const html = await readFile(target, 'utf8')
+      assert.match(html, /^<!doctype html>/i)
+      assert.match(html, /<meta charset="utf-8"/i)
+      assert.match(html, /<title>e2e-[^<]+<\/title>/)
     }
     await window.locator('#close-export').click()
     if (label === '导出 HTML') await window.getByRole('button', {name: '导入/导出'}).click()
