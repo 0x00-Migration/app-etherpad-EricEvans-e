@@ -12,10 +12,19 @@ test('builds a relocatable Etherpad archive for this platform', async () => {
   const packageDir = resolveRuntimeRoot()
   const archive = path.join(packageDir, 'runtime.tar.gz')
   const metadata = JSON.parse(await fs.readFile(path.join(packageDir, '.dopame-etherpad-runtime.json'), 'utf8'))
-  const entries = execFileSync('tar', ['-tf', archive], {encoding: 'utf8', maxBuffer: 16_000_000})
-  assert.ok(entries.includes('src/node/server.ts'))
-  assert.ok(entries.includes('node_modules/ueberdb2/package.json'))
-  assert.ok(entries.includes('LICENSE'))
+  const entries = new Set(execFileSync('tar', ['-tf', archive], {encoding: 'utf8', maxBuffer: 16_000_000})
+    .split(/\r?\n/).map((entry) => entry.replace(/^\.\//, '')))
+  const upstreamSources = execFileSync('git', ['ls-files', '-z', '--', 'src'], {
+    cwd: new URL('../upstream/etherpad/', import.meta.url),
+    encoding: 'utf8',
+  }).split('\0').filter(Boolean)
+  assert.ok(upstreamSources.length > 0)
+  assert.deepEqual(upstreamSources.filter((file) => !entries.has(file)), [], 'Etherpad source files missing from archive')
+  assert.ok(entries.has('node_modules/ueberdb2/package.json'))
+  assert.ok(entries.has('LICENSE'))
+  if (process.platform === 'linux' && process.arch === 'x64') {
+    assert.ok(entries.has('node_modules/@esbuild/linux-x64/bin/esbuild'))
+  }
   assert.equal(metadata.platform, process.platform)
   assert.equal(metadata.arch, process.arch)
   assert.equal(metadata.sha256, createHash('sha256').update(await fs.readFile(archive)).digest('hex'))
@@ -32,6 +41,7 @@ test('builds a relocatable Etherpad archive for this platform', async () => {
       ['pad-update-signal.cjs', 'adapter/pad-update-signal.cjs'],
       ['etherpad-icons.woff2', 'upstream/etherpad/src/static/font/fontawesome-etherpad.woff2'],
       ['etherpad-icons.woff', 'upstream/etherpad/src/static/font/fontawesome-etherpad.woff'],
+      ['fonts/RobotoMono-Regular.ttf', 'upstream/etherpad/src/static/font/RobotoMono-Regular.ttf'],
     ]) {
       assert.equal(await fs.readFile(path.join(path.dirname(packageDir), 'etherpad-ui', file), 'utf8'), await fs.readFile(new URL(`../${source}`, import.meta.url), 'utf8'))
     }

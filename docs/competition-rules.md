@@ -68,6 +68,8 @@ CI 当前固定 acdev 0.1.3。该版本安装目录随附的 Backend 与 `acde.c
 
 提交 `56a1db9` 的 Linux CI 产物包含全部 779 个上游非依赖源码文件和 esbuild 的 Linux x86-64 可执行文件。该包在新建的本地 Dopame VM 完成首次安装和五项功能验证。在该环境探测的 `srcdoc` iframe 仍无法访问内部文档，顶层编辑区可键入文字并保存格式。[验证构建](https://github.com/0x00-Migration/app-etherpad-EricEvans-e/actions/runs/46965796876)
 
+CI 的打包测试逐项核对上游 Git 跟踪的 `src/` 文件。Linux x86-64 构建还检查归档包含该平台的 esbuild 二进制。
+
 ## 本仓库复现与实现记录
 
 - [README](../README.md)：源码复现、构建命令和五项人工验收步骤。
