@@ -236,7 +236,10 @@ function readUserSettings() {
   catch { return {...defaultUserSettings} }
 }
 
+uiLanguage.initialize(readUserSettings().lang)
+
 function applyViewSettings(options) {
+  uiLanguage.use(options.lang)
   const showChat = options.showChat !== false
   state.chatAndUsersPinned = showChat && !!options.chatAndUsers
   editor.dir = options.rtlIsTrue ? 'rtl' : 'ltr'
@@ -262,7 +265,7 @@ function applyViewSettings(options) {
   }
   setHidden(usersPanel, !state.chatAndUsersPinned && !state.usersOpen)
   chatToggle.setAttribute('aria-expanded', String(state.chatOpen))
-  chatToggle.setAttribute('aria-label', state.chatOpen ? '关闭聊天' : '打开聊天')
+  uiLanguage.label(chatToggle, state.chatOpen ? '关闭聊天' : '打开聊天')
 }
 
 function effectiveViewSettings(options = state.padSettings, user = readUserSettings()) {
@@ -272,6 +275,7 @@ function effectiveViewSettings(options = state.padSettings, user = readUserSetti
       showChat: options.showChat,
       alwaysShowChat: options.alwaysShowChat,
       chatAndUsers: options.chatAndUsers,
+      lang: options.lang,
     }
   }
   return {...(options?.view || {}), ...user}
@@ -372,7 +376,7 @@ function renderAuthorColors(palette, selected) {
     button.type = 'button'
     button.className = 'author-color-swatch'
     button.style.backgroundColor = color
-    button.setAttribute('aria-label', `作者颜色 ${colorId + 1}`)
+    uiLanguage.label(button, '作者颜色 {0}', colorId + 1)
     button.setAttribute('aria-pressed', String(colorId === selected))
     button.addEventListener('click', async () => {
       await request(padUrl('/author'), {method: 'PUT', body: JSON.stringify({...identity(), colorId})})
@@ -525,7 +529,7 @@ async function savePad() {
     updateRevisionSlider(result.revisionCount)
     updateLineNumbers()
   } catch (error) {
-    setSyncStatus('error', `同步失败：${error.message}`)
+    setSyncStatus('error', '同步失败：{0}', error.message)
     try {
       const latest = await request(padUrl())
       const latestRevision = latest.revisionCount - 1
@@ -551,7 +555,8 @@ function appendChatMessages(messages) {
     if (message.index <= state.chatHead) continue
     const item = document.createElement('li')
     const author = document.createElement('strong')
-    author.textContent = `${message.userName || '协作者'}：`
+    if (message.userName) author.textContent = `${message.userName}：`
+    else uiLanguage.text(author, '协作者')
     item.append(author, document.createTextNode(message.text))
     chatList.append(item)
     state.chatHead = Math.max(state.chatHead, message.index ?? state.chatHead + 1)
@@ -601,7 +606,7 @@ async function refreshPad(padId, controller) {
       appendChatMessages(update.messages)
     } catch (error) {
       if (signal.aborted || state.padId !== padId) return
-      setSyncStatus('error', `连接中断：${error.message}`)
+      setSyncStatus('error', '连接中断：{0}', error.message)
       await new Promise((resolve) => setTimeout(resolve, 700))
     }
   }
@@ -609,7 +614,7 @@ async function refreshPad(padId, controller) {
 
 async function openPad(padId, {readOnlyId = null, deletionToken = null} = {}) {
   const name = String(padId || '').trim()
-  if (!/^[A-Za-z0-9_-]{1,64}$/.test(name)) throw new Error('Pad 名称仅支持 1–64 位字母、数字、下划线和连字符。')
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(name)) throw new Error(uiLanguage.get('Pad 名称仅支持 1–64 位字母、数字、下划线和连字符。'))
   if (state.padId === name && state.readOnlyId === readOnlyId) return
   await finishSaving()
   const access = await request(`/dopame/api/pads/${encodeURIComponent(name)}/access?id=${encodeURIComponent(name)}${readOnlyId ? `&readOnlyId=${encodeURIComponent(readOnlyId)}` : ''}`)
@@ -701,7 +706,7 @@ async function openPad(padId, {readOnlyId = null, deletionToken = null} = {}) {
 async function waitForBackend() {
   const submit = createForm.querySelector('button[type="submit"]')
   submit.disabled = true
-  homeError.textContent = '正在启动 Etherpad…'
+  uiLanguage.text(homeError, '正在启动 Etherpad…')
   const deadline = Date.now() + 120_000
   while (Date.now() < deadline) {
     try {
@@ -713,7 +718,7 @@ async function waitForBackend() {
       await new Promise((resolve) => setTimeout(resolve, 600))
     }
   }
-  homeError.textContent = '连接 Etherpad 超时，请重新打开应用。'
+  uiLanguage.text(homeError, '连接 Etherpad 超时，请重新打开应用。')
 }
 
 void waitForBackend()
@@ -735,7 +740,7 @@ async function finishSaving() {
   if (!state.dirty) return
   clearTimeout(state.timer)
   await savePad()
-  if (state.dirty) throw new Error('还有更改尚未保存，请检查连接。')
+  if (state.dirty) throw new Error(uiLanguage.get('还有更改尚未保存，请检查连接。'))
 }
 
 $('#new-pad').addEventListener('click', async () => {
@@ -748,6 +753,7 @@ $('#new-pad').addEventListener('click', async () => {
   state.historyRequest++
   state.export = null
   setWindowTitle('Etherpad')
+  uiLanguage.use(readUserSettings().lang)
   setHidden(editorPanel, true)
   setHidden(homePanel, false)
   renderRecentPads()
@@ -1202,7 +1208,7 @@ function updateTimesliderMarkers() {
     marker.type = 'button'
     marker.className = 'saved-revision-marker'
     marker.style.left = `${maximum > 0 ? revision / maximum * 100 : 0}%`
-    marker.setAttribute('aria-label', `打开已保存修订 ${revision}`)
+    uiLanguage.label(marker, '打开已保存修订 {0}', revision)
     marker.addEventListener('click', () => {
       stopTimesliderPlayback()
       revisionSlider.value = String(revision)
@@ -1217,7 +1223,7 @@ function stopTimesliderPlayback() {
   state.timesliderPlaybackTimer = null
   state.timesliderPlayback = null
   $('#timeslider-play').textContent = '▶'
-  $('#timeslider-play').setAttribute('aria-label', '播放修订')
+  uiLanguage.label($('#timeslider-play'), '播放修订')
 }
 
 function stepTimeslider(direction) {
@@ -1238,7 +1244,7 @@ function playTimeslider() {
   const playback = Symbol()
   state.timesliderPlayback = playback
   $('#timeslider-play').textContent = 'Ⅱ'
-  $('#timeslider-play').setAttribute('aria-label', '暂停修订播放')
+  uiLanguage.label($('#timeslider-play'), '暂停修订播放')
   const advance = async (revision) => {
     revisionSlider.value = String(revision)
     const loaded = await loadRevision(revision)
@@ -1281,15 +1287,19 @@ $('#timeslider-show-authors').addEventListener('change', (event) => {
 async function loadRevision(revision) {
   const requestId = ++state.historyRequest
   state.historyRevision = revision
-  revisionLabel.textContent = `正在加载第 ${revision + 1} 个版本…`
+  uiLanguage.text(revisionLabel, '正在加载第 {0} 个版本…', revision + 1)
   try {
     const value = await request(padUrl(`/revisions/${revision}?authors=1`))
     if (requestId !== state.historyRequest) return false
     revisionPreview.innerHTML = authorAwareHtml(value)
     updateLineNumbers(value.text.replace(/\n$/, '').split('\n').length, $('#timeslider-line-numbers'))
-    $('#timeslider-revision-title').textContent = `${state.padId} · ${value.timestamp ? new Date(value.timestamp).toLocaleString() : `修订 ${revision + 1}`}`
-    $('#timeslider-authors').textContent = value.author || '未知作者'
-    revisionLabel.textContent = `修订 ${revision + 1} / 共 ${Number(revisionSlider.max) + 1}`
+    const date = value.timestamp
+      ? new Date(value.timestamp).toLocaleString(document.documentElement.lang)
+      : uiLanguage.get('修订 {0}', revision + 1)
+    $('#timeslider-revision-title').textContent = `${state.padId} · ${date}`
+    if (value.author && value.author !== '协作者') $('#timeslider-authors').textContent = value.author
+    else uiLanguage.text($('#timeslider-authors'), value.author || '未知作者')
+    uiLanguage.text(revisionLabel, '修订 {0} / 共 {1}', revision + 1, Number(revisionSlider.max) + 1)
     const query = new URLSearchParams({pad: state.padId, view: 'timeslider', rev: String(revision)})
     if (!historyPanel.hidden && new URLSearchParams(location.hash.slice(1)).get('view') === 'timeslider') {
       history.replaceState({etherpadPadId: state.padId, etherpadView: 'timeslider'}, '', `/#${query}`)
@@ -1297,7 +1307,7 @@ async function loadRevision(revision) {
     return true
   } catch (error) {
     if (requestId !== state.historyRequest) return false
-    revisionLabel.textContent = `读取历史版本失败：${error.message}`
+    uiLanguage.text(revisionLabel, '读取历史版本失败：{0}', error.message)
     return false
   }
 }
@@ -1325,7 +1335,7 @@ async function showExport(format, revision = null) {
   const query = revision == null ? '' : `?revision=${encodeURIComponent(revision)}`
   const response = await request(padUrl(`/export/${format}${query}`))
   state.export = {format, content: response}
-  exportTitle.textContent = format === 'html' ? 'HTML 导出' : '纯文本导出'
+  uiLanguage.text(exportTitle, format === 'html' ? 'HTML 导出' : '纯文本导出')
   exportPreview.textContent = response
   setHidden(exportPreview, false)
   exportStatus.textContent = ''
@@ -1353,9 +1363,9 @@ downloadButton.addEventListener('click', async () => {
     const stream = await file.createWritable()
     await stream.write(content)
     await stream.close()
-    exportStatus.textContent = `已保存 ${file.name}`
+    uiLanguage.text(exportStatus, '已保存 {0}', file.name)
   } catch (error) {
-    if (error.name !== 'AbortError') exportStatus.textContent = `导出失败：${error.message}`
+    if (error.name !== 'AbortError') uiLanguage.text(exportStatus, '导出失败：{0}', error.message)
   }
 })
 
@@ -1364,7 +1374,7 @@ importFileButton.addEventListener('click', async () => {
   const file = importFile.files?.[0]
   if (!file) return
   try {
-    if (file.size > 1_000_000) throw new Error('文件超过 1 MB')
+    if (file.size > 1_000_000) throw new Error(uiLanguage.get('文件超过 1 MB'))
     const content = await file.text()
     const format = /\.html?$/i.test(file.name) || file.type === 'text/html' ? 'html' : 'text'
     const result = await request(padUrl('/import'), {method: 'POST', body: JSON.stringify({content, format, ...identity()})})
@@ -1375,11 +1385,11 @@ importFileButton.addEventListener('click', async () => {
     state.dirty = false
     updateRevisionSlider(result.revisionCount)
     updateLineNumbers()
-    exportStatus.textContent = `已导入 ${file.name}`
+    uiLanguage.text(exportStatus, '已导入 {0}', file.name)
     importFile.value = ''
     importFileButton.disabled = true
   } catch (error) {
-    exportStatus.textContent = `导入失败：${error.message}`
+    uiLanguage.text(exportStatus, '导入失败：{0}', error.message)
   }
 })
 
@@ -1392,6 +1402,7 @@ for (const [buttonId, panel] of [
   $(`#${buttonId}`).addEventListener('click', async () => {
     for (const candidate of [exportPanel, settingsPanel, sharePanel, usersPanel]) setHidden(candidate, candidate !== panel)
     if (panel === exportPanel) {
+      uiLanguage.text(exportTitle, '导入/导出')
       setHidden(exportActions, false)
       setHidden(exportPreview, true)
       setHidden(downloadButton, true)
@@ -1420,13 +1431,13 @@ chatToggle.addEventListener('click', () => {
   state.chatOpen = !state.chatOpen
   setHidden(chatPanel, !state.chatOpen)
   chatToggle.setAttribute('aria-expanded', String(state.chatOpen))
-  chatToggle.setAttribute('aria-label', state.chatOpen ? '关闭聊天' : '打开聊天')
+  uiLanguage.label(chatToggle, state.chatOpen ? '关闭聊天' : '打开聊天')
 })
 $('#close-chat').addEventListener('click', () => {
   state.chatOpen = false
   setHidden(chatPanel, true)
   chatToggle.setAttribute('aria-expanded', 'false')
-  chatToggle.setAttribute('aria-label', '打开聊天')
+  uiLanguage.label(chatToggle, '打开聊天')
 })
 
 async function loadShare() {
@@ -1442,7 +1453,7 @@ async function loadShare() {
 async function copyValue(selector) {
   try {
     await navigator.clipboard.writeText($(selector).value)
-    appError.textContent = '已复制到剪贴板'
+    uiLanguage.text(appError, '已复制到剪贴板')
     setHidden(appError, false)
     setTimeout(() => setHidden(appError, true), 1800)
   } catch {
@@ -1458,11 +1469,11 @@ $('#copy-share-embed').addEventListener('click', () => { void copyValue('#share-
 $('#copy-deletion-token').addEventListener('click', async () => {
   try {
     await navigator.clipboard.writeText($('#deletion-token-value').value)
-    $('#deletion-token-copy-status').textContent = '已复制'
+    uiLanguage.text($('#deletion-token-copy-status'), '已复制')
   } catch {
     $('#deletion-token-value').focus()
     $('#deletion-token-value').select()
-    $('#deletion-token-copy-status').textContent = '请手动选择并复制'
+    uiLanguage.text($('#deletion-token-copy-status'), '请手动选择并复制')
   }
 })
 $('#deletion-token-ack').addEventListener('click', () => {
@@ -1471,14 +1482,14 @@ $('#deletion-token-ack').addEventListener('click', () => {
 })
 
 $('#delete-pad').addEventListener('click', () => {
-  $('#delete-confirm-title').textContent = '删除此 Pad？'
+  uiLanguage.text($('#delete-confirm-title'), '删除此 Pad？')
   setHidden($('#delete-token-entry-label'), true)
   $('#delete-token-entry').value = ''
   $('#delete-pad-error').textContent = ''
   setHidden($('#delete-confirm-modal'), false)
 })
 $('#delete-pad-with-token').addEventListener('click', () => {
-  $('#delete-confirm-title').textContent = '使用删除令牌删除此 Pad？'
+  uiLanguage.text($('#delete-confirm-title'), '使用删除令牌删除此 Pad？')
   setHidden($('#delete-token-entry-label'), false)
   $('#delete-token-entry').value = state.deletionToken || ''
   $('#delete-pad-error').textContent = ''
@@ -1498,6 +1509,7 @@ $('#confirm-delete-pad').addEventListener('click', async () => {
     setHidden($('#delete-confirm-modal'), true)
     setHidden(editorPanel, true)
     setHidden(homePanel, false)
+    uiLanguage.use(readUserSettings().lang)
     renderRecentPads()
     history.replaceState(null, '', '/')
   } catch (error) { $('#delete-pad-error').textContent = error.message }
@@ -1510,7 +1522,7 @@ $('#save-revision').addEventListener('click', async () => {
       method: 'POST',
       body: JSON.stringify({revision: state.baseRevision, ...identity()}),
     })
-    if (!result.saved) throw new Error('这个修订已经保存')
+    if (!result.saved) throw new Error(uiLanguage.get('这个修订已经保存'))
     await openTimeslider(state.baseRevision)
   } catch (error) { showPadError(error) }
 })
@@ -1536,7 +1548,7 @@ $('#open-second-window').addEventListener('click', async () => {
     const {open} = await import('acde:open')
     await open('etherpad', {kind: 'open-pad', padId: state.padId, readOnlyId: state.readOnlyId}, {newWindow: true})
   } catch (error) {
-  setSyncStatus('error', '请在 Dopame OS 桌面打开第二个窗口。')
+    setSyncStatus('error', '请在 Dopame OS 桌面打开第二个窗口。')
     console.warn('Could not open another Etherpad window:', error.message)
   }
 })
@@ -1583,8 +1595,8 @@ function setWindowTitle(title) {
   windowApi?.setTitle(title)
 }
 
-function setSyncStatus(status, message) {
-  syncStatus.textContent = message
+function setSyncStatus(status, message, ...values) {
+  uiLanguage.text(syncStatus, message, ...values)
   syncStatus.dataset.state = status
   syncStatus.classList.toggle('is-error', status === 'error')
 }

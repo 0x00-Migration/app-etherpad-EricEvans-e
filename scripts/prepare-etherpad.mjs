@@ -116,7 +116,7 @@ async function prepare() {
   const ui = path.join(publicRoot, 'etherpad-ui')
   await fs.mkdir(ui, {recursive: true})
   for (const [file, source] of Object.entries({
-    'app.js': 'src/main.js', 'app.css': 'src/main.css',
+    'app.css': 'src/main.css',
     'dopame-routes.cjs': 'adapter/dopame-routes.cjs', 'changeset.cjs': 'adapter/changeset.cjs',
     'pad-update-signal.cjs': 'adapter/pad-update-signal.cjs',
     'etherpad-icons.woff2': 'upstream/etherpad/src/static/font/fontawesome-etherpad.woff2',
@@ -124,9 +124,11 @@ async function prepare() {
   })) {
     await fs.copyFile(path.resolve(projectRoot, source), path.join(ui, file))
   }
-  const [html, sourceCss] = await Promise.all([
+  const [html, sourceCss, languageScript, appScript] = await Promise.all([
     fs.readFile(path.join(projectRoot, 'index.html'), 'utf8'),
     fs.readFile(path.join(projectRoot, 'src', 'main.css'), 'utf8'),
+    fs.readFile(path.join(projectRoot, 'src', 'ui-language.js'), 'utf8'),
+    fs.readFile(path.join(projectRoot, 'src', 'main.js'), 'utf8'),
   ])
   const {code: css} = await upstreamRequire('esbuild').transform(sourceCss, {
     loader: 'css',
@@ -135,7 +137,10 @@ async function prepare() {
   })
   const stylesheetLink = '<link rel="stylesheet" href="/app.css">'
   if (!html.includes(stylesheetLink)) throw new Error('Etherpad HTML stylesheet link was not found')
-  await fs.writeFile(path.join(ui, 'index.html'), html.replace(stylesheetLink, `<style class="etherpad-app-styles" media="not all">${css}</style>`))
+  await Promise.all([
+    fs.writeFile(path.join(ui, 'index.html'), html.replace(stylesheetLink, `<style class="etherpad-app-styles" media="not all">${css}</style>`)),
+    fs.writeFile(path.join(ui, 'app.js'), `${languageScript.trimEnd()}\n\n${appScript}`),
+  ])
 }
 
 async function buildArchive(patches, inputDigest) {

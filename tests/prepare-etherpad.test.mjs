@@ -27,7 +27,7 @@ test('builds a relocatable Etherpad archive for this platform', async () => {
     const entry = path.join(runtime, 'src', 'node', 'server.ts')
     assert.equal(await fs.realpath(path.join(runtime, 'node_modules', 'ep_etherpad-lite', 'node', 'server.ts')), await fs.realpath(entry))
     for (const [file, source] of [
-      ['app.js', 'src/main.js'], ['app.css', 'src/main.css'],
+      ['app.css', 'src/main.css'],
       ['dopame-routes.cjs', 'adapter/dopame-routes.cjs'], ['changeset.cjs', 'adapter/changeset.cjs'],
       ['pad-update-signal.cjs', 'adapter/pad-update-signal.cjs'],
       ['etherpad-icons.woff2', 'upstream/etherpad/src/static/font/fontawesome-etherpad.woff2'],
@@ -35,6 +35,10 @@ test('builds a relocatable Etherpad archive for this platform', async () => {
     ]) {
       assert.equal(await fs.readFile(path.join(path.dirname(packageDir), 'etherpad-ui', file), 'utf8'), await fs.readFile(new URL(`../${source}`, import.meta.url), 'utf8'))
     }
+    const appScript = await fs.readFile(path.join(path.dirname(packageDir), 'etherpad-ui', 'app.js'), 'utf8')
+    const languageSource = await fs.readFile(new URL('../src/ui-language.js', import.meta.url), 'utf8')
+    const appSource = await fs.readFile(new URL('../src/main.js', import.meta.url), 'utf8')
+    assert.equal(appScript, `${languageSource.trimEnd()}\n\n${appSource}`)
     const html = await fs.readFile(path.join(path.dirname(packageDir), 'etherpad-ui', 'index.html'), 'utf8')
     const css = await fs.readFile(path.join(path.dirname(packageDir), 'etherpad-ui', 'app.css'), 'utf8')
     const sourceHtml = await fs.readFile(new URL('../index.html', import.meta.url), 'utf8')
