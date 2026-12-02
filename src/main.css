@@ -170,12 +170,8 @@ button.danger:hover { background: #bc1e2e; }
 .document-editor:focus { border-bottom-color: #63c995; box-shadow: inset 0 -2px #63c995; }
 .document-editor p,.document-editor div { min-height: var(--document-line-height); margin-block: 0; }
 .document-editor ul,.document-editor ol { margin: 0; padding-left: 2.4em; }
+.document-editor ul.indent { list-style-type: none; }
 .document-editor li { padding-left: .15em; }
-.document-editor .list-indent1 { margin-left: 1.5em; }
-.document-editor .list-indent2 { margin-left: 3em; }
-.document-editor .list-indent3 { margin-left: 4.5em; }
-.document-editor .list-indent4 { margin-left: 6em; }
-.document-editor .list-indent5 { margin-left: 7.5em; }
 .document-editor.author-colors-off .author-mark { background: transparent !important; }
 .document-editor blockquote { margin: 0 0 0 1.5em; padding-left: .8em; border-left: 3px solid #d4dbe4; }
 .document-editor.is-rtl { text-align: right; }

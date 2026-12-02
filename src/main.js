@@ -53,13 +53,14 @@ const closingPanels = new WeakMap()
 function setHidden(element, hidden) {
   closingPanels.get(element)?.abort()
   closingPanels.delete(element)
+  if (hidden) element.classList.add('is-hidden')
   if (element.classList.contains('panel-closing')) {
     element.classList.remove('panel-closing')
     element.removeAttribute('aria-hidden')
     element.removeAttribute('inert')
   }
   if (element.hidden !== hidden) element.hidden = hidden
-  element.classList.toggle('is-hidden', hidden)
+  if (!hidden) element.classList.remove('is-hidden')
 }
 
 function dismissPanel(panel, trigger) {
@@ -916,12 +917,14 @@ function replaceEditor(html) {
 }
 
 function selectTextOffsets(startOffset, endOffset, {includeBreaks = false} = {}) {
-  function positionAt(textOffset) {
+  function positionAt(textOffset, preferNext = false) {
     const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT | (includeBreaks ? NodeFilter.SHOW_ELEMENT : 0))
     let node
     while ((node = walker.nextNode())) {
       if (node.nodeType === Node.TEXT_NODE) {
-        if (textOffset <= node.length) return {node, offset: textOffset}
+        if (textOffset < node.length || (textOffset === node.length && !preferNext)) {
+          return {node, offset: textOffset}
+        }
         textOffset -= node.length
       } else if (node.nodeName === 'BR') {
         if (textOffset <= 1) {
@@ -934,7 +937,7 @@ function selectTextOffsets(startOffset, endOffset, {includeBreaks = false} = {})
     return {node: editor, offset: editor.childNodes.length}
   }
 
-  const start = positionAt(startOffset)
+  const start = positionAt(startOffset, startOffset !== endOffset && !includeBreaks)
   const end = positionAt(endOffset)
   const range = document.createRange()
   range.setStart(start.node, start.offset)
@@ -1057,73 +1060,124 @@ function toggleInlineFormat(range, [tag, selector]) {
   selectTextOffsets(first.offset + first.start, last.offset + last.end)
 }
 
-function selectedEditorRows(range) {
+const listTag = (node) => node.nodeName === 'UL' || node.nodeName === 'OL'
+
+function editorRows() {
   const rows = []
+  function addList(list, depth = 1) {
+    const explicit = /(?:^|\s)list-(bullet|number|indent)(\d+)(?:\s|$)/.exec(list.className)
+    const kind = explicit?.[1] || (list.classList.contains('indent') ? 'indent' : list.nodeName === 'OL' ? 'number' : 'bullet')
+    const level = explicit ? Number(explicit[2]) : depth
+    for (const item of list.children) {
+      if (item.nodeName !== 'LI') continue
+      const children = [...item.childNodes]
+      const nested = children.filter(listTag)
+      const nodes = children.filter((node) => !listTag(node))
+      const hasLine = nodes.some((node) => node.nodeType === Node.ELEMENT_NODE || node.textContent.trim())
+      if (hasLine || !nested.length) rows.push({nodes, item, kind, level})
+      for (const child of nested) addList(child, level + 1)
+    }
+  }
   let inline = []
   function endInlineRow() {
-    if (inline.length) rows.push({nodes: inline})
+    if (inline.length) rows.push({nodes: inline, level: 0})
     inline = []
   }
   for (const node of editor.childNodes) {
-    if (node.nodeName === 'UL' || node.nodeName === 'OL') {
+    if (listTag(node)) {
       endInlineRow()
-      for (const item of node.children) rows.push({nodes: [item], item})
+      addList(node)
     } else if (lineBlocks.has(node.nodeName)) {
       endInlineRow()
-      rows.push({nodes: [node], block: node})
+      rows.push({nodes: [...node.childNodes], block: node, level: 0})
     } else {
       inline.push(node)
       if (node.nodeName === 'BR') endInlineRow()
     }
   }
   endInlineRow()
-  if (!rows.length) return [{nodes: []}]
-  if (range.collapsed && range.startContainer === editor) {
-    const child = editor.childNodes[range.startOffset] || editor.lastChild
-    return [rows.find(({nodes, item}) => nodes.includes(child) || item?.parentNode === child) || rows[rows.length - 1]]
-  }
-  return rows.filter(({nodes}) => nodes.some((node) => range.intersectsNode(node)))
+  return rows.length ? rows : [{nodes: [], level: 0}]
 }
 
-function toggleList(range, tag) {
-  const rows = selectedEditorRows(range)
-  if (!rows.length) return
-  const remove = rows.every(({item}) => item?.parentElement.tagName === tag.toUpperCase())
-  const output = remove ? document.createDocumentFragment() : document.createElement(tag)
-  const anchor = document.createComment('list position')
-  let lastRow
-  for (const row of rows) {
-    const source = row.item ? isolateChild(row.item) : row.nodes[0]
-    if (!anchor.parentNode) {
-      if (source) source.before(anchor)
-      else editor.append(anchor)
-    }
-    const item = row.item || document.createElement('li')
-    if (row.item) source.remove()
-    else if (row.block) {
-      item.append(...row.block.childNodes)
-      row.block.remove()
-    } else {
-      const last = row.nodes[row.nodes.length - 1]
-      if (last?.nodeName === 'BR') row.nodes.pop().remove()
-      item.append(...row.nodes)
-    }
-    if (remove) {
-      lastRow = document.createElement('div')
-      const nestedLists = [...item.children].filter(({tagName}) => tagName === 'UL' || tagName === 'OL')
-      for (const list of nestedLists) list.remove()
-      lastRow.append(...item.childNodes)
-      output.append(lastRow, ...nestedLists)
-    } else {
-      lastRow = item
-      output.append(item)
-    }
-    if (!lastRow.hasChildNodes()) lastRow.append(document.createElement('br'))
+function selectedEditorRows(rows, range) {
+  const contains = (row, node) => row.nodes.some((content) => content === node || content.contains(node)) ||
+    row.block === node || row.item === node
+  if (range.collapsed && range.startContainer === editor) {
+    const child = editor.childNodes[range.startOffset] || editor.lastChild
+    return [rows.find((row) => contains(row, child) || row.item?.parentNode === child) || rows[rows.length - 1]]
   }
-  anchor.replaceWith(output)
-  range.selectNodeContents(lastRow)
-  range.collapse(false)
-  selectRange(range)
+  if (range.collapsed) return rows.filter((row) => contains(row, range.startContainer))
+  function overlaps(node) {
+    if (!range.intersectsNode(node)) return false
+    if (node.nodeType === Node.TEXT_NODE) {
+      return node.length > 0 && (node !== range.startContainer || range.startOffset < node.length) &&
+        (node !== range.endContainer || range.endOffset > 0)
+    }
+    if (!node.textContent) return true
+    const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT)
+    let text
+    while ((text = walker.nextNode())) if (overlaps(text)) return true
+    return false
+  }
+  return rows.filter(({nodes, block, item}) => {
+    if (nodes.length) return nodes.some(overlaps)
+    return range.intersectsNode(block || item)
+  })
+}
+
+function changeEditorLists(range, command) {
+  const rows = editorRows()
+  const selected = selectedEditorRows(rows, range)
+  if (!selected.length) return
+  let changed = false
+  const indent = command === 'indent' || command === 'outdent'
+  const listKind = command === 'insertOrderedList' ? 'number' : 'bullet'
+  const remove = !indent && selected.every(({kind}) => kind === listKind)
+  for (const row of selected) {
+    const level = indent
+      ? Math.max(0, Math.min(16, row.level + (command === 'outdent' ? -1 : 1)))
+      : remove && row.level === 1 ? 0 : Math.max(1, row.level)
+    const kind = level === 0 ? undefined : indent ? row.kind || 'indent' : remove ? 'indent' : listKind
+    if (row.kind !== kind || row.level !== level) changed = true
+    row.kind = kind
+    row.level = level
+  }
+  if (!changed) return
+
+  const before = document.createRange()
+  before.selectNodeContents(editor)
+  before.setEnd(range.startContainer, range.startOffset)
+  const selectionStart = before.toString().length
+  const selectionEnd = selectionStart + range.toString().length
+  const output = document.createDocumentFragment()
+  let list
+  for (const {nodes, block, item, kind, level} of rows) {
+    if (!kind && block) {
+      output.append(block)
+      list = null
+      continue
+    }
+    const row = document.createElement(kind ? 'li' : 'div')
+    const lineNodes = [...nodes]
+    if (!block && !item && lineNodes[lineNodes.length - 1]?.nodeName === 'BR') lineNodes.pop()
+    row.append(...lineNodes)
+    if (!row.hasChildNodes()) row.append(document.createElement('br'))
+    if (!kind) {
+      output.append(row)
+      list = null
+      continue
+    }
+    const className = `${kind} list-${kind}${level}`
+    if (list?.className !== className) {
+      list = document.createElement(kind === 'number' ? 'ol' : 'ul')
+      list.className = className
+      if (level > 1) list.style.paddingInlineStart = `${2.4 + (level - 1) * 1.5}em`
+      output.append(list)
+    }
+    list.append(row)
+  }
+  editor.replaceChildren(output)
+  selectTextOffsets(selectionStart, selectionEnd)
 }
 
 function applyFormat(command) {
@@ -1142,45 +1196,12 @@ function applyFormat(command) {
   editor.focus()
   const before = editor.innerHTML
   if (inlineFormats[command]) toggleInlineFormat(range, inlineFormats[command])
-  else if (command === 'indent' || command === 'outdent') applyIndent(command === 'outdent')
   else if (command === 'clearAuthorship') clearAuthorshipSelection(range)
-  else if (command === 'insertOrderedList' || command === 'insertUnorderedList') {
-    toggleList(range, command === 'insertOrderedList' ? 'ol' : 'ul')
-  }
+  else changeEditorLists(range, command)
   if (before === editor.innerHTML) return
   saveUndoState(before)
   updateLineNumbers()
   debounceSave()
-}
-
-function applyIndent(outdent) {
-  const range = editorSelection
-  const node = range.startContainer.nodeType === Node.ELEMENT_NODE ? range.startContainer : range.startContainer.parentElement
-  const item = node?.closest('li')
-  if (!item || !editor.contains(item)) return
-  const list = item.parentElement
-  if (!outdent) {
-    const previous = item.previousElementSibling
-    if (!previous || !['UL', 'OL'].includes(list.tagName)) return
-    let nested = previous.lastElementChild
-    if (!nested || nested.tagName !== list.tagName || !['UL', 'OL'].includes(nested.tagName)) {
-      nested = document.createElement(list.tagName.toLowerCase())
-      previous.append(nested)
-    }
-    nested.append(item)
-  } else {
-    const parentItem = list?.parentElement?.closest('li')
-    if (!parentItem || !editor.contains(parentItem)) return
-    const outerList = parentItem.parentElement
-    parentItem.after(item)
-    if (list.childElementCount === 0) list.remove()
-    if (parentItem.childElementCount === 0 && !parentItem.textContent?.trim()) parentItem.remove()
-    if (outerList.childElementCount === 0) outerList.remove()
-  }
-  const nextRange = document.createRange()
-  nextRange.selectNodeContents(item)
-  nextRange.collapse(false)
-  selectRange(nextRange)
 }
 
 function clearAuthorshipSelection(range) {

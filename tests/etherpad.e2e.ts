@@ -396,6 +396,36 @@ test('creates, formats, replays and exports a pad', {timeout: 180000}, async ({a
   await expect(window.locator('#line-numbers li').first()).toHaveCSS('line-height', '27px')
   await expect(editor).toHaveCSS('line-height', '27px')
 
+  await editor.click()
+  await editor.locator('ul > li').last().evaluate((item) => {
+    const range = document.createRange()
+    range.selectNodeContents(item)
+    getSelection()!.removeAllRanges()
+    getSelection()!.addRange(range)
+  })
+  await window.getByRole('button', {name: '缩进', exact: true}).click()
+  await expect(window.locator('#sync-status')).toHaveAttribute('data-state', 'ready')
+  await expect(editor.locator('ul ul li')).toHaveText('Beta')
+  await window.getByRole('button', {name: '减少缩进'}).click()
+  await expect(window.locator('#sync-status')).toHaveAttribute('data-state', 'ready')
+  await expect(editor.locator('ul ul')).toHaveCount(0)
+  await expect(editor.locator('ul > li')).toHaveCount(2)
+
+  await window.keyboard.press('Control+a')
+  await window.getByRole('button', {name: '无序列表'}).click()
+  await expect(editor.locator('ul')).toHaveCount(0)
+  await window.keyboard.press('Control+a')
+  await window.getByRole('button', {name: '缩进', exact: true}).click()
+  await expect(window.locator('#sync-status')).toHaveAttribute('data-state', 'ready')
+  await expect(editor.locator('ul.indent li')).toHaveCount(2)
+  await expect(editor.locator('ul.indent li').first()).toHaveText('Alpha')
+  await expect(editor.locator('ul.indent li').last()).toHaveText('Beta')
+  await window.keyboard.press('Control+a')
+  await window.getByRole('button', {name: '减少缩进'}).click()
+  await expect(window.locator('#sync-status')).toHaveAttribute('data-state', 'ready')
+  await expect(editor.locator('ul')).toHaveCount(0)
+  await expect(window.locator('#line-numbers li')).toHaveCount(2)
+
   const remoteExcerpt = 'Remote presence excerpt'
   const remainingParticipant = await editor.evaluate(async (_editor, {id, excerpt}) => {
     const mapper = `test-presence-${id}`
