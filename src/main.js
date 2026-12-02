@@ -71,7 +71,7 @@ const state = {
   canEditPadSettings: false,
   padWideSettingsEnabled: false,
   padSettings: null,
-  authors: [],
+  activeAuthorVariables: new Set(),
   timesliderRevisions: [],
   authorName: 'Dopame 用户',
   baseRevision: 0,
@@ -109,6 +109,7 @@ const authorMapper = (() => {
   }
   return value
 })()
+const presenceSessionId = `window-${Date.now()}-${Math.random().toString(36).slice(2)}`
 async function request(path, options = {}) {
   const response = await fetch(path, {headers: {'Content-Type': 'application/json', ...(options.headers || {})}, ...options})
   const type = response.headers.get('content-type') || ''
@@ -181,7 +182,12 @@ function authorAwareHtml({html, authorHtml}) {
     const authorClass = [...span.classList].find((name) => colors.has(name))
     if (authorClass) {
       span.classList.add('author-mark')
-      span.style.setProperty('--author-color', colors.get(authorClass))
+      const color = colors.get(authorClass)
+      const hex = color.slice(1)
+      const channels = hex.length === 3 ? [...hex].map((channel) => channel.repeat(2)) : hex.match(/../g)
+      const faded = channels.map((channel) => Math.round((parseInt(channel, 16) + 255) / 2))
+      span.style.setProperty('--author-color', color)
+      span.style.setProperty('--author-display-color', `var(--${authorClass}, rgb(${faded.join(', ')}))`)
     }
   }
   return parsed.body.innerHTML
@@ -321,6 +327,7 @@ function fillSettingsForm(padSettings) {
 }
 
 async function loadSettings() {
+  await sendPresence()
   const [settings, authorData] = await Promise.all([
     request(padUrl(`/settings?mapper=${encodeURIComponent(authorMapper)}&name=${encodeURIComponent(state.authorName)}`)),
     request(padUrl(`/authors?mapper=${encodeURIComponent(authorMapper)}&name=${encodeURIComponent(state.authorName)}`)),
@@ -328,18 +335,17 @@ async function loadSettings() {
   state.canEditPadSettings = settings.canEditPadSettings
   state.padWideSettingsEnabled = settings.enablePadWideSettings
   state.canDeletePad = settings.canDeletePad
-  state.authors = authorData
   applyViewSettings(effectiveViewSettings(settings.options))
   fillSettingsForm(settings.options)
   $('#author-name').value = authorData.self.name || state.authorName
   renderParticipants(authorData.contributors)
   renderAuthorColors(authorData.palette, authorData.self.colorId)
-  await sendPresence()
 }
 
 function renderParticipants(participants = []) {
   const list = $('#active-users')
   list.replaceChildren()
+  const activeVariables = new Set()
   for (const participant of participants) {
     const item = document.createElement('li')
     const swatch = document.createElement('span')
@@ -347,7 +353,14 @@ function renderParticipants(participants = []) {
     swatch.style.backgroundColor = participant.color
     item.append(swatch, document.createTextNode(participant.name))
     list.append(item)
+    const variable = `--author${participant.id.replace(/[^A-Za-z0-9_-]/g, '_')}`
+    if (editor.style.getPropertyValue(variable) !== participant.color) editor.style.setProperty(variable, participant.color)
+    activeVariables.add(variable)
   }
+  for (const variable of state.activeAuthorVariables) {
+    if (!activeVariables.has(variable)) editor.style.removeProperty(variable)
+  }
+  state.activeAuthorVariables = activeVariables
   $('#user-count').textContent = String(participants.length || 1)
 }
 
@@ -372,8 +385,9 @@ function renderAuthorColors(palette, selected) {
 
 async function refreshParticipants() {
   if (!state.padId || state.readOnlyId) return
+  const controller = state.updatesController
   const authors = await request(padUrl(`/authors?mapper=${encodeURIComponent(authorMapper)}&name=${encodeURIComponent(state.authorName)}`))
-  state.authors = authors
+  if (controller !== state.updatesController) return
   renderParticipants(authors.contributors)
   renderAuthorColors(authors.palette, authors.self.colorId)
 }
@@ -396,8 +410,18 @@ async function refreshPadSettingsIfEnforced() {
 
 async function sendPresence() {
   if (!state.padId || state.readOnlyId) return
-  try { await request(padUrl('/presence'), {method: 'POST', body: JSON.stringify(identity())}) }
+  try { await request(padUrl('/presence'), {method: 'POST', body: JSON.stringify({...identity(), sessionId: presenceSessionId})}) }
   catch (error) { setHidden(appError, false); appError.textContent = error.message }
+}
+
+async function leavePresence() {
+  clearInterval(state.presenceTimer)
+  if (state.padId && !state.readOnlyId) {
+    await request(padUrl('/presence'), {
+      method: 'DELETE',
+      body: JSON.stringify({mapper: authorMapper, sessionId: presenceSessionId}),
+    }).catch(() => {})
+  }
 }
 
 async function savePadSettings() {
@@ -589,6 +613,7 @@ async function openPad(padId, {readOnlyId = null, deletionToken = null} = {}) {
   if (state.padId === name && state.readOnlyId === readOnlyId) return
   await finishSaving()
   const access = await request(`/dopame/api/pads/${encodeURIComponent(name)}/access?id=${encodeURIComponent(name)}${readOnlyId ? `&readOnlyId=${encodeURIComponent(readOnlyId)}` : ''}`)
+  await leavePresence()
   readOnlyId = access.readOnlyId
   state.readOnlyId = readOnlyId
   state.deletionToken = deletionToken
@@ -649,11 +674,9 @@ async function openPad(padId, {readOnlyId = null, deletionToken = null} = {}) {
   }
   setHidden($('#delete-pad'), !!state.readOnlyId || !state.canDeletePad)
   setHidden($('#delete-pad-with-token'), !!state.readOnlyId || state.deletionToken == null)
-  clearInterval(state.presenceTimer)
   if (!state.readOnlyId) {
     state.presenceTimer = setInterval(() => {
-      void sendPresence()
-      void refreshParticipants()
+      void sendPresence().then(refreshParticipants).catch((error) => console.warn('Could not refresh participants:', error.message))
       void refreshPadSettingsIfEnforced()
     }, 5000)
   }
@@ -720,8 +743,7 @@ $('#new-pad').addEventListener('click', async () => {
   catch (error) { syncStatus.textContent = error.message; return }
   state.updatesController?.abort()
   state.updatesController = null
-  clearInterval(state.presenceTimer)
-  void request(padUrl('/presence'), {method: 'DELETE', body: JSON.stringify({mapper: authorMapper})}).catch(() => {})
+  await leavePresence()
   state.padId = null
   state.historyRequest++
   state.export = null
@@ -1109,6 +1131,7 @@ function clearAuthorshipSelection(range) {
   for (const element of candidates) {
     element.removeAttribute('data-author')
     element.style.removeProperty('--author-color')
+    element.style.removeProperty('--author-display-color')
     for (const className of [...element.classList]) if (className.includes('author')) element.classList.remove(className)
   }
 }
@@ -1578,10 +1601,7 @@ import('acde:window').then(({window: self}) => {
     catch (error) { showPadError(error); return false }
     state.updatesController?.abort()
     state.updatesController = null
-    clearInterval(state.presenceTimer)
-    if (state.padId && !state.readOnlyId) {
-      void request(padUrl('/presence'), {method: 'DELETE', body: JSON.stringify({mapper: authorMapper})}).catch(() => {})
-    }
+    await leavePresence()
     return true
   })
 }).catch((error) => console.error('Dopame window request bridge unavailable', error))

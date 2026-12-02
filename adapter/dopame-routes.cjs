@@ -137,6 +137,13 @@ module.exports = (app, settings) => {
     return author.authorID
   }
 
+  function presenceKey({mapper, sessionId = null} = {}) {
+    if (sessionId !== null && (typeof sessionId !== 'string' || !/^[A-Za-z0-9_-]{1,96}$/.test(sessionId))) {
+      throw new Error('Invalid presence session')
+    }
+    return JSON.stringify([mapper, sessionId])
+  }
+
   async function rejectReadOnly(padId, body) {
     const readOnlyId = body?.readOnlyId
     if (!readOnlyId) return
@@ -382,14 +389,17 @@ module.exports = (app, settings) => {
     let presence = activePresence.get(req.params.padId)
     if (!presence) activePresence.set(req.params.padId, presence = new Map())
     for (const [key, entry] of presence) if (Date.now() - entry.lastSeen > 15_000) presence.delete(key)
-    const contributors = [...presence.values()].map((entry) => {
+    const contributors = new Map()
+    for (const entry of presence.values()) {
+      const current = contributors.get(entry.authorId)
+      if (current && current.lastSeen > entry.lastSeen) continue
       const color = colors[entry.authorId] || colorPalette[entry.colorId] || '#9aa5b1'
-      return {id: entry.authorId, mapper: entry.mapper, name: entry.name, color, active: true}
-    })
+      contributors.set(entry.authorId, {id: entry.authorId, mapper: entry.mapper, name: entry.name, color, active: true, lastSeen: entry.lastSeen})
+    }
     res.json({
       self: {name: self?.name || '', colorId: self?.colorId ?? 0},
       palette: colorPalette,
-      contributors,
+      contributors: [...contributors.values()].map(({lastSeen, ...entry}) => entry),
     })
   })
 
@@ -409,18 +419,19 @@ module.exports = (app, settings) => {
   route(app, 'post', '/dopame/api/pads/:padId/presence', async (req, res) => {
     if (!validPadId(req.params.padId)) throw new Error('Invalid Pad name')
     if (req.body?.readOnlyId) throw new Error('Read-only viewers are not Pad participants')
+    const key = presenceKey(req.body)
     const mapper = req.body?.mapper
     const authorId = await authorFor(req.body)
     const author = await authors.getAuthor(authorId)
     let presence = activePresence.get(req.params.padId)
     if (!presence) activePresence.set(req.params.padId, presence = new Map())
-    presence.set(mapper, {mapper, authorId, name: author?.name || req.body?.name || '协作者', colorId: author?.colorId ?? 0, lastSeen: Date.now()})
+    presence.set(key, {mapper, authorId, name: author?.name || req.body?.name || '协作者', colorId: author?.colorId ?? 0, lastSeen: Date.now()})
     res.status(204).end()
   })
 
   route(app, 'delete', '/dopame/api/pads/:padId/presence', async (req, res) => {
     if (!validPadId(req.params.padId)) throw new Error('Invalid Pad name')
-    activePresence.get(req.params.padId)?.delete(req.body?.mapper)
+    activePresence.get(req.params.padId)?.delete(presenceKey(req.body))
     res.status(204).end()
   })
 

@@ -104,6 +104,7 @@ test('creates, formats, replays and exports a pad', {timeout: 180000}, async ({a
 
   await window.getByRole('button', {name: /聊天/}).click()
   await expect(window.locator('#chat-panel')).toBeVisible()
+  await expect(window.locator('#chat-panel')).toHaveCSS('animation-duration', '0.3s')
   await window.getByRole('button', {name: '收起聊天'}).click()
   await expect(window.locator('#chat-panel')).toBeHidden()
 
@@ -369,4 +370,33 @@ test('creates, formats, replays and exports a pad', {timeout: 180000}, async ({a
   await window.getByRole('button', {name: '返回首页'}).click()
   await window.getByRole('button', {name: formattingPad}).click()
   await expect(editor.locator('ul > li')).toHaveCount(2)
+  await expect(window.locator('#line-numbers li').first()).toHaveCSS('line-height', '27px')
+  await expect(editor).toHaveCSS('line-height', '27px')
+
+  const remoteExcerpt = 'Remote presence excerpt'
+  const remainingParticipant = await editor.evaluate(async (_editor, {id, excerpt}) => {
+    const mapper = `test-presence-${id}`
+    const path = `/dopame/api/pads/${id}`
+    const call = async (suffix: string, method = 'GET', body?: Record<string, unknown>) => {
+      const response = await fetch(path + suffix, {
+        method, headers: {'Content-Type': 'application/json'}, body: body && JSON.stringify({mapper, name: 'Presence tester', ...body}),
+      })
+      if (!response.ok) throw new Error(`Presence check failed with HTTP ${response.status}`)
+      return response.status === 204 ? null : response.json()
+    }
+    for (const sessionId of ['first-window', 'second-window']) await call('/presence', 'POST', {sessionId})
+    await call('/presence', 'DELETE', {sessionId: 'first-window'})
+    const {contributors} = await call(`/authors?mapper=${encodeURIComponent(mapper)}`)
+    await call('/presence', 'DELETE', {sessionId: 'second-window'})
+    const {revisionCount} = await call('')
+    await call('', 'PUT', {baseRevision: revisionCount - 1, html: `<p>${excerpt}</p>`})
+    return contributors.filter((participant: {mapper: string}) => participant.mapper === mapper).length
+  }, {id: formattingPad, excerpt: remoteExcerpt})
+  assert.equal(remainingParticipant, 1, 'closing one window keeps the same author online in the other')
+  const remoteMark = editor.locator('.author-mark').filter({hasText: remoteExcerpt}).first()
+  await expect(remoteMark).toBeVisible()
+  const fadedColor = await remoteMark.evaluate((mark) => getComputedStyle(mark).backgroundColor)
+  await window.getByRole('button', {name: '设置'}).click()
+  await window.locator('#setting-fade-authors').uncheck()
+  await expect.poll(() => remoteMark.evaluate((mark) => getComputedStyle(mark).backgroundColor)).not.toBe(fadedColor)
 })

@@ -167,6 +167,7 @@ button.danger:hover { background: #bc1e2e; }
 .document-editor blockquote { margin: 0 0 0 1.5em; padding-left: .8em; border-left: 3px solid #d4dbe4; }
 .document-editor.is-rtl { text-align: right; }
 .author-mark { border-radius: 2px; background-color: var(--author-color, transparent); }
+.fade-inactive-authors .author-mark { background-color: var(--author-display-color, var(--author-color, transparent)); }
 
 .subpanel { padding: 18px; }
 .subpanel-heading { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
