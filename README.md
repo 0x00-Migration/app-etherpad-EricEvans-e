@@ -10,7 +10,7 @@ Etherpad 的 Dopame 桌面应用。同一台 Dopame OS 设备上的多个窗口�
 
 ## 改了什么
 
-- 在 `index.html` 和 `src/` 实现适配 Dopame 的编辑界面。原版 ACE 编辑器和历史页面依赖可读写的 iframe 文档，当前运行时无法提供该能力。Pad、修订、HTML 导出、纯文本导出和聊天数据仍由 Etherpad 管理。
+- 在 `index.html` 和 `src/` 实现适配 Dopame 的编辑界面。原版 ACE 编辑器和历史页面依赖可读写的 iframe 文档，当前运行时无法提供该能力。Pad、修订、HTML 导出、纯文本导出和聊天数据仍由 Etherpad 管理。应用使用 Dopame 的 `accessories-text-editor` 系统图标。
 - [`0001`](patches/0001-appdata-plugin-state.patch) 和 [`0002`](patches/0002-appdata-minify-cache.patch) 将插件状态、链接和缓存目录移到应用数据目录。前端资源由后端提供。
 - [`0003`](patches/0003-load-server-as-module.patch) 让适配层以模块方式加载上游服务器。
 - [`0004`](patches/0004-dopame-editor-api.patch) 挂接本地 Pad、历史、导出和聊天接口。
@@ -22,6 +22,7 @@ Etherpad 的 Dopame 桌面应用。同一台 Dopame OS 设备上的多个窗口�
 
 - 随包带 Etherpad `3.3.22` 及其生产依赖和 RustyDB。首次启动将运行时解包到 `ACDE_APP_DATA/runtime/`，数据库保存在 `ACDE_APP_DATA/var/rusty.db`。
 - 窗口通过同源 HTTP 请求访问 Dopame 分配的后端。Dopame OS 上各窗口的后端将请求转给 `ACDE_APP_DATA/service/ep.sock`，`flock` 确保一次只有一个进程打开数据库。无需配置监听地址、外部数据库或外部服务。
+- 编辑内容在输入停顿 180 毫秒后保存。各窗口等待 Etherpad 服务通知修订或聊天变化，最长等待 15 秒后重新连接。
 - Dopame OS 需要系统自带的 Bun 或 Node.js、`tar` 和 `flock`。本项目在 acdev 0.1.3 上实测，`backend.files` 没有把指定目录中的普通运行时文件复制到安装包，因此将只读运行时归档和界面资源放在构建会复制的 `public/` 下。
 
 ### 构建和运行
@@ -34,7 +35,7 @@ bun install --frozen-lockfile
 bun run prepare:runtime
 acdev check
 acdev build
-node --test tests/backend-data.test.mjs tests/prepare-etherpad.test.mjs
+node --test tests/backend-data.test.mjs tests/prepare-etherpad.test.mjs tests/pad-update-signal.test.mjs
 acdev test tests/etherpad.e2e.ts --bail --timeout 180000
 ```
 
@@ -43,7 +44,7 @@ acdev test tests/etherpad.e2e.ts --bail --timeout 180000
 ## 核心功能怎么验
 
 1. **新建和格式化 Pad**。输入 `star-hunter-demo` 并点「新建 Pad」。在「文档正文」输入两行文字，选中需要格式化的文字，点「加粗」和「无序列表」。可看到粗体和项目符号，保存后重新打开仍保留格式。
-2. **双窗口实时编辑**。在工具栏点「在另一窗口打开」，确认两个窗口的标题区显示同一个 Pad 名。在窗口 A 输入一段文字，在窗口 B 再输入一段。对方窗口会在短时间内显示新内容，无需手动刷新。
+2. **双窗口实时编辑**。在工具栏点「在另一窗口打开」，确认两个窗口的标题区显示同一个 Pad 名。在窗口 A 输入一段文字，在窗口 B 再输入一段。另一窗口很快就会显示新内容，无需手动刷新。
 3. **时间滑块回放**。先输入第一段，等状态显示「已同步」，再输入第二段。点「历史回放」并向左拖动「时间滑块」。预览应显示只含第一段的版本。拖回最右侧可看到最新内容。
 4. **导出 HTML 和纯文本**。分别点「导出 HTML」和「导出纯文本」。在各自的预览中点「下载文件」，选择保存位置。打开 `.html` 文件可看到加粗和列表，`.txt` 文件可读出正文。
 5. **跨窗口聊天**。保持两个窗口打开同一个 Pad，在窗口 A 的「聊天消息」输入文字并点「发送」。窗口 B 的聊天列表会自动出现该消息和发送者名称。

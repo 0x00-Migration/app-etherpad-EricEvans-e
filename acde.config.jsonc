@@ -5,7 +5,7 @@
   "version": "1.0.0",
   "id": "etherpad",
   "label": "Etherpad",
-  "icon": "upstream/etherpad/src/etherpad_icon.svg",
+  "icon": "accessories-text-editor",
   "entry": "/",
   "size": [1200, 820],
   "multiple": true,
