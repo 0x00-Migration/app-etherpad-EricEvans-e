@@ -11,3 +11,4 @@
 | `0005-skip-pnpm-probe.patch` | Skip the informational pnpm probe in the packaged backend. |
 | `0006-shared-service-socket.patch` | Bind the shared Dopame OS worker to its private Unix socket and support the embedded preview gateway. |
 | `0007-html-attributed-text.patch` | Expose Etherpad's HTML conversion as attributed text so the adapter can merge revisions. |
+| `0008-editor-empty-list-items.patch` | Preserve empty list items in the editable Pad and Timeslider preview. |
