@@ -104,7 +104,13 @@ test('creates, formats, replays and exports a pad', {timeout: 180000}, async ({a
   await window.getByRole('button', {name: /聊天/}).click()
   await expect(window.locator('#chat-panel')).toBeVisible()
   await expect(window.locator('#chat-panel')).toHaveCSS('animation-duration', '0.3s')
+  await window.locator('#chat-panel').evaluate((panel) => {
+    panel.addEventListener('animationstart', (event) => {
+      if (event.animationName === 'panel-exit') panel.setAttribute('data-test-close-animated', 'true')
+    })
+  })
   await window.getByRole('button', {name: '收起聊天'}).click()
+  await expect(window.locator('#chat-panel')).toHaveAttribute('data-test-close-animated', 'true')
   await expect(window.locator('#chat-panel')).toBeHidden()
 
   await window.getByRole('button', {name: '保存修订'}).click()
@@ -324,6 +330,11 @@ test('creates, formats, replays and exports a pad', {timeout: 180000}, async ({a
   await window.getByRole('button', {name: '关闭设置'}).click()
   await window.getByRole('button', {name: '分享'}).click()
   await expect(window.getByRole('heading', {name: '分享此 Pad'})).toBeVisible()
+  await window.locator('#share-link').focus()
+  await window.keyboard.press('Escape')
+  await expect(window.locator('#share-panel')).toBeHidden()
+  await expect(window.getByRole('button', {name: '分享'})).toBeFocused()
+  await window.getByRole('button', {name: '分享'}).click()
   await expect(window.locator('#share-link')).toHaveValue(/#pad=/)
   await window.locator('#share-readonly').check()
   await expect(window.locator('#share-link')).toHaveValue(/\/read-only\//)

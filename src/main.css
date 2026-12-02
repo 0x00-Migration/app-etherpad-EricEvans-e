@@ -219,6 +219,15 @@ button.danger:hover { background: #bc1e2e; }
   from { opacity: var(--panel-start-opacity); transform: scale(var(--panel-start-scale)); }
   to { opacity: 1; transform: scale(1); }
 }
+.panel-closing.floating-panel,.panel-closing.chat-panel {
+  pointer-events: none;
+  animation-name: panel-exit;
+  animation-fill-mode: both;
+}
+@keyframes panel-exit {
+  from { opacity: 1; transform: scale(1); }
+  to { opacity: 0; transform: scale(var(--panel-start-scale)); }
+}
 .export-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .export-actions label { margin: 0; }
 .export-actions #import-file { max-width: 290px; }

@@ -48,9 +48,38 @@ const applyReducedMotionPreference = () => document.documentElement.classList.to
 applyReducedMotionPreference()
 reducedMotionPreference?.addEventListener?.('change', applyReducedMotionPreference)
 
+const closingPanels = new WeakMap()
+
 function setHidden(element, hidden) {
+  closingPanels.get(element)?.abort()
+  closingPanels.delete(element)
+  if (element.classList.contains('panel-closing')) {
+    element.classList.remove('panel-closing')
+    element.removeAttribute('aria-hidden')
+    element.removeAttribute('inert')
+  }
   if (element.hidden !== hidden) element.hidden = hidden
   element.classList.toggle('is-hidden', hidden)
+}
+
+function dismissPanel(panel, trigger) {
+  if (panel.hidden || panel.classList.contains('panel-closing')) return
+  trigger?.focus()
+  if (reducedMotionPreference?.matches || (state.chatAndUsersPinned && panel === usersPanel)) {
+    setHidden(panel, true)
+    return
+  }
+  const controller = new AbortController()
+  closingPanels.set(panel, controller)
+  const finish = () => setHidden(panel, true)
+  const timer = setTimeout(finish, 360)
+  controller.signal.addEventListener('abort', () => clearTimeout(timer), {once: true})
+  panel.addEventListener('animationend', (event) => {
+    if (event.target === panel && event.animationName === 'panel-exit') finish()
+  }, {signal: controller.signal})
+  panel.setAttribute('aria-hidden', 'true')
+  panel.setAttribute('inert', '')
+  panel.classList.add('panel-closing')
 }
 
 for (const element of document.querySelectorAll('.is-hidden')) element.hidden = true
@@ -1241,8 +1270,16 @@ function showTimesliderSettings(visible) {
   $('#timeslider-open-settings').setAttribute('aria-expanded', String(visible))
 }
 
-$('#timeslider-open-settings').addEventListener('click', () => showTimesliderSettings(timesliderSettings.hidden))
-$('#timeslider-close-settings').addEventListener('click', () => showTimesliderSettings(false))
+const historySettingsTrigger = $('#timeslider-open-settings')
+function dismissTimesliderSettings() {
+  historySettingsTrigger.setAttribute('aria-expanded', 'false')
+  dismissPanel(timesliderSettings, historySettingsTrigger)
+}
+historySettingsTrigger.addEventListener('click', () => {
+  if (historySettingsTrigger.getAttribute('aria-expanded') === 'true') dismissTimesliderSettings()
+  else showTimesliderSettings(true)
+})
+$('#timeslider-close-settings').addEventListener('click', dismissTimesliderSettings)
 
 function timesliderUrl(revision) {
   const query = new URLSearchParams({pad: state.padId, view: 'timeslider', rev: String(revision)})
@@ -1453,13 +1490,6 @@ $('#export-html').addEventListener('click', () => showExport('html').catch(showP
 $('#export-text').addEventListener('click', () => showExport('text').catch(showPadError))
 $('#timeslider-export-html').addEventListener('click', () => showExport('html', Number(revisionSlider.value)).catch(showPadError))
 $('#timeslider-export-text').addEventListener('click', () => showExport('text', Number(revisionSlider.value)).catch(showPadError))
-$('#close-export').addEventListener('click', () => {
-  setHidden(exportPanel, true)
-  setHidden(exportPreview, true)
-  setHidden(downloadButton, true)
-  setHidden(exportActions, false)
-  state.export = null
-})
 downloadButton.addEventListener('click', async () => {
   if (!state.export) return
   const {format, content} = state.export
@@ -1500,16 +1530,31 @@ importFileButton.addEventListener('click', async () => {
   }
 })
 
-for (const [buttonId, panel] of [
-  ['open-import-export', exportPanel],
-  ['open-settings', settingsPanel],
-  ['open-share', sharePanel],
-  ['open-users', usersPanel],
-]) {
+const padPanels = [
+  ['open-import-export', exportPanel, 'close-export'],
+  ['open-settings', settingsPanel, 'close-settings'],
+  ['open-share', sharePanel, 'close-share'],
+  ['open-users', usersPanel, 'close-users'],
+]
+function dismissPadPanel(panel, buttonId) {
+  if (panel === usersPanel) state.usersOpen = false
+  let trigger = $(`#${buttonId}`)
+  if (panel === exportPanel) {
+    if (!historyPanel.hidden) trigger = $(state.export?.format === 'text' ? '#timeslider-export-text' : '#timeslider-export-html')
+    state.export = null
+  }
+  dismissPanel(panel, trigger)
+}
+for (const [buttonId, panel, closeId] of padPanels) {
   $(`#${buttonId}`).addEventListener('click', async () => {
+    if (panel.classList.contains('panel-closing') === false && !panel.hidden) {
+      dismissPadPanel(panel, buttonId)
+      return
+    }
     for (const candidate of [exportPanel, settingsPanel, sharePanel, usersPanel]) setHidden(candidate, candidate !== panel)
     if (panel === exportPanel) {
       uiLanguage.text(exportTitle, '导入/导出')
+      state.export = null
       exportStatus.textContent = ''
       setHidden(exportActions, false)
       setHidden(exportPreview, true)
@@ -1523,29 +1568,35 @@ for (const [buttonId, panel] of [
       try { await refreshParticipants() } catch (error) { showAppError(error) }
     }
   })
+  $(`#${closeId}`).addEventListener('click', () => dismissPadPanel(panel, buttonId))
 }
 
-for (const [buttonId, panel] of [
-  ['close-export', exportPanel],
-  ['close-settings', settingsPanel],
-  ['close-share', sharePanel],
-  ['close-users', usersPanel],
-]) $(`#${buttonId}`).addEventListener('click', () => {
-  if (panel === usersPanel) state.usersOpen = false
-  setHidden(panel, true)
-})
-
 chatToggle.addEventListener('click', () => {
-  state.chatOpen = !state.chatOpen
-  setHidden(chatPanel, !state.chatOpen)
-  chatToggle.setAttribute('aria-expanded', String(state.chatOpen))
-  uiLanguage.label(chatToggle, state.chatOpen ? '关闭聊天' : '打开聊天')
+  if (state.chatOpen) return dismissChat()
+  state.chatOpen = true
+  setHidden(chatPanel, false)
+  chatToggle.setAttribute('aria-expanded', 'true')
+  uiLanguage.label(chatToggle, '关闭聊天')
 })
-$('#close-chat').addEventListener('click', () => {
+function dismissChat() {
   state.chatOpen = false
-  setHidden(chatPanel, true)
   chatToggle.setAttribute('aria-expanded', 'false')
   uiLanguage.label(chatToggle, '打开聊天')
+  dismissPanel(chatPanel, chatToggle)
+}
+$('#close-chat').addEventListener('click', dismissChat)
+
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape' || event.defaultPrevented) return
+  if (!$('#delete-confirm-modal').hidden) return $('#cancel-delete-pad').click()
+  if (!$('#deletion-token-modal').hidden || editorPanel.hidden) return
+  const active = (panel) => !panel.hidden && !panel.classList.contains('panel-closing')
+  const padPanel = padPanels.find(([, panel]) => active(panel) && (panel !== usersPanel || !state.chatAndUsersPinned))
+  if (active(timesliderSettings)) dismissTimesliderSettings()
+  else if (padPanel) dismissPadPanel(padPanel[1], padPanel[0])
+  else if (state.chatOpen && !state.chatAndUsersPinned && active(chatPanel)) dismissChat()
+  else return
+  event.preventDefault()
 })
 
 async function loadShare() {
