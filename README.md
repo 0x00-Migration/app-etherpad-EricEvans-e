@@ -5,12 +5,12 @@ Etherpad 的 Dopame 桌面应用。同一台 Dopame OS 设备上的多个窗口�
 ## 原项目
 
 - 地址：[ether/etherpad](https://github.com/ether/etherpad)。
-- 版本：`v3.3.22`，子模块 `upstream/etherpad` 固定到 `6fd6a8715c1a196087fb21859135e67a0e9125ec`。
+- 版本：`v3.3.22`。子模块固定在该标签对应的提交 `6fd6a8715c1a196087fb21859135e67a0e9125ec`，不同构建者因此会使用同一份上游源码。
 - 许可证：Apache-2.0。根目录 `LICENSE` 保留上游许可证，源文件保留原作者署名。
 
 ## 改了什么
 
-- 在 `index.html` 和 `src/` 加入适配 Dopame 的编辑器。原版 ACE 编辑器和历史页面依赖可读写的 iframe 文档，当前运行时无法提供该能力。编辑、版本历史、导出和聊天的数据由 Etherpad 管理。
+- 在 `index.html` 和 `src/` 实现适配 Dopame 的编辑界面。原版 ACE 编辑器和历史页面依赖可读写的 iframe 文档，当前运行时无法提供该能力。Pad、修订、HTML 导出、纯文本导出和聊天数据仍由 Etherpad 管理。
 - [`0001`](patches/0001-appdata-plugin-state.patch) 和 [`0002`](patches/0002-appdata-minify-cache.patch) 将插件状态、链接和缓存目录移到应用数据目录。前端资源由后端提供。
 - [`0003`](patches/0003-load-server-as-module.patch) 让适配层以模块方式加载上游服务器。
 - [`0004`](patches/0004-dopame-editor-api.patch) 挂接本地 Pad、历史、导出和聊天接口。
@@ -22,7 +22,7 @@ Etherpad 的 Dopame 桌面应用。同一台 Dopame OS 设备上的多个窗口�
 
 - 随包带 Etherpad `3.3.22` 及其生产依赖和 RustyDB。首次启动将运行时解包到 `ACDE_APP_DATA/runtime/`，数据库保存在 `ACDE_APP_DATA/var/rusty.db`。
 - 窗口通过同源 HTTP 请求访问 Dopame 分配的后端。Dopame OS 上各窗口的后端将请求转给 `ACDE_APP_DATA/service/ep.sock`，`flock` 确保一次只有一个进程打开数据库。无需配置监听地址、外部数据库或外部服务。
-- Dopame OS 需要系统自带的 Bun 或 Node.js、`tar` 和 `flock`。打包时 `backend.files` 在本项目使用的 acdev 0.1.3 中没有把测试文件复制到安装包，故借助构建支持的 `public/` 把运行时归档和界面资源随包带入。
+- Dopame OS 需要系统自带的 Bun 或 Node.js、`tar` 和 `flock`。本项目在 acdev 0.1.3 上实测，`backend.files` 没有把指定目录中的普通运行时文件复制到安装包，因此将只读运行时归档和界面资源放在构建会复制的 `public/` 下。
 
 ### 构建和运行
 
@@ -34,6 +34,8 @@ bun install --frozen-lockfile
 bun run prepare:runtime
 acdev check
 acdev build
+node --test tests/backend-data.test.mjs tests/prepare-etherpad.test.mjs
+acdev test tests/etherpad.e2e.ts --bail --timeout 180000
 ```
 
 构建产物在 `.acde/`。完整验收时，在 Dopame OS 桌面安装匹配平台的包并从应用列表启动。可在 Dopame OS 上从源代码构建后执行 `acdev install`，也可将 Actions 中的 `package-*` 内容放入 `~/.local/share/acde/packages/etherpad/`，重新进入桌面会话后打开 Etherpad。`bun run dev` 启动的独立预览仅提供一个窗口。
@@ -45,6 +47,8 @@ acdev build
 3. **时间滑块回放**。先输入第一段，等状态显示「已同步」，再输入第二段。点「历史回放」并向左拖动「时间滑块」。预览应显示只含第一段的版本。拖回最右侧可看到最新内容。
 4. **导出 HTML 和纯文本**。分别点「导出 HTML」和「导出纯文本」。在各自的预览中点「下载文件」，选择保存位置。打开 `.html` 文件可看到加粗和列表，`.txt` 文件可读出正文。
 5. **跨窗口聊天**。保持两个窗口打开同一个 Pad，在窗口 A 的「聊天消息」输入文字并点「发送」。窗口 B 的聊天列表会自动出现该消息和发送者名称。
+
+完整构建、自动化覆盖范围和比赛产物的验收说明见[实现架构与验证记录](docs/architecture.md)。
 
 ## 新功能
 
