@@ -30,6 +30,7 @@ module.exports = (app, settings) => {
   const serverSettings = coreRequire('./node/utils/Settings')
   const exportHtml = coreRequire('./node/utils/ExportHtml.ts')
   const exportTxt = coreRequire('./node/utils/ExportTxt.ts')
+  const {_analyzeLine} = coreRequire('./node/utils/ExportHelper.ts')
   const changeset = coreRequire('./static/js/Changeset.ts')
   const {Builder} = coreRequire('./static/js/Builder.ts')
   const {default: AttributeMap} = coreRequire('./static/js/AttributeMap.ts')
@@ -305,6 +306,93 @@ module.exports = (app, settings) => {
       return snapshot(padId)
     })
     padUpdates.notify(padId)
+    res.json(result)
+  })
+
+  function clearAuthorAttributes(pad, base, selection) {
+    const builder = new Builder(base.text.length)
+    const clear = [['author', '']]
+    if (selection == null) {
+      return builder.keepText(base.text.slice(0, -1), clear, pad.pool).toString()
+    }
+    const {start, end, text} = selection
+    if (typeof text !== 'string' || !Number.isSafeInteger(start) || !Number.isSafeInteger(end) ||
+      start < 0 || end <= start || end > text.length) {
+      throw new Error('Invalid authorship selection')
+    }
+    // Match DOM text offsets without counting Etherpad's list markers or line separators.
+    const lines = changeset.splitTextLines(base.text)
+    const attributes = changeset.splitAttributionLines(base.attribs, base.text)
+    const visible = []
+    let documentOffset = 0
+    let textOffset = 0
+    let kept = 0
+    for (const [index, line] of lines.entries()) {
+      const content = _analyzeLine(line.slice(0, -1), attributes[index], pad.pool).text
+      visible.push(content.replace(/\f/g, '').replace(/\u00a0/g, ' '))
+      const contentOffset = documentOffset + line.length - 1 - content.length
+      const parts = content.split('\f')
+      let partOffset = contentOffset
+      for (const part of parts) {
+        const first = Math.max(start - textOffset, 0)
+        const last = Math.min(end - textOffset, part.length)
+        if (first < last) {
+          builder.keepText(base.text.slice(kept, partOffset + first))
+          builder.keepText(part.slice(first, last), clear, pad.pool)
+          kept = partOffset + last
+        }
+        textOffset += part.length
+        partOffset += part.length + 1
+      }
+      documentOffset += line.length
+    }
+    if (visible.join('') !== text.replace(/\u00a0/g, ' ')) throw new Error('The selection no longer matches this revision')
+    return builder.toString()
+  }
+
+  route(app, 'post', '/dopame/api/pads/:padId/authorship', async (req, res) => {
+    const {padId} = req.params
+    if (!validPadId(padId)) throw new Error('Invalid pad name')
+    await rejectReadOnly(padId, req.body)
+    const authorId = await authorFor(req.body)
+    const {baseRevision, selection, undoRevision} = req.body
+    const result = await writePad(padId, async () => {
+      if (!await pads.doesPadExist(padId)) throw new Error('Pad does not exist')
+      const pad = await pads.getPad(padId)
+      const head = pad.getHeadRevisionNumber()
+      let fromRevision = baseRevision
+      let edit
+      if (undoRevision === undefined) {
+        if (!Number.isSafeInteger(fromRevision) || fromRevision < 0 || fromRevision > head) {
+          throw new Error('Invalid base revision')
+        }
+        edit = clearAuthorAttributes(pad, await pad.getInternalRevisionAText(fromRevision), selection)
+      } else {
+        if (!Number.isSafeInteger(undoRevision) || undoRevision < 1 || undoRevision > head ||
+          await pad.getRevisionAuthor(undoRevision) !== authorId) {
+          throw new Error('Invalid authorship revision')
+        }
+        const original = await pad.getRevisionChangeset(undoRevision)
+        for (const op of changeset.deserializeOps(changeset.unpack(original).ops)) {
+          const attributes = AttributeMap.fromString(op.attribs, pad.pool)
+          if (op.opcode !== '=' || [...attributes.keys()].some((key) => key !== 'author')) {
+            throw new Error('The revision changes more than authorship')
+          }
+        }
+        const before = await pad.getInternalRevisionAText(undoRevision - 1)
+        const lines = changeset.splitTextLines(before.text)
+        const attributes = changeset.splitAttributionLines(before.attribs, before.text)
+        edit = changeset.inverse(original, lines, attributes, pad.pool)
+        fromRevision = undoRevision
+      }
+      for (let revision = fromRevision + 1; revision <= head; revision++) {
+        edit = changeset.follow(await pad.getRevisionChangeset(revision), edit, false, pad.pool)
+      }
+      const revision = await pad.appendRevision(changeset.checkRep(edit), authorId)
+      if (revision !== head) await updatePadClients(pad)
+      return {...await snapshot(padId), authorshipRevision: revision === head ? null : revision}
+    })
+    if (result.authorshipRevision != null) padUpdates.notify(padId)
     res.json(result)
   })
 

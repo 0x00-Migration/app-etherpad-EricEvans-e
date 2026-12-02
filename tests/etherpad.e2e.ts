@@ -433,6 +433,48 @@ test('creates, formats, replays and exports a pad', {timeout: 180000}, async ({a
   await expect(editor.locator('ul')).toHaveCount(0)
   await expect(window.locator('#line-numbers li')).toHaveCount(2)
 
+  await window.keyboard.press('Control+a')
+  await window.getByRole('button', {name: '无序列表'}).click()
+  await expect(window.locator('#sync-status')).toHaveAttribute('data-state', 'ready')
+  const beforeClear = await window.locator('#revision-slider').evaluate((slider) => Number((slider as HTMLInputElement).max))
+  await editor.locator('ul li').last().evaluate((item) => {
+    const text = document.createTreeWalker(item, NodeFilter.SHOW_TEXT).nextNode()!
+    const selection = getSelection()!
+    const range = document.createRange()
+    range.setStart(text, 1)
+    range.setEnd(text, 3)
+    selection.removeAllRanges()
+    selection.addRange(range)
+  })
+  await window.getByRole('button', {name: '清除作者颜色'}).click()
+  const betaMarks = editor.locator('ul li').last().locator('.author-mark')
+  await expect(betaMarks.first()).toHaveText('B')
+  await expect(betaMarks.last()).toHaveText('a')
+  assert.equal(await editor.locator('ul li').last().evaluate((item) => item.textContent), 'Beta')
+  await expect(window.locator('#revision-slider')).toHaveAttribute('max', String(beforeClear + 1))
+  await window.getByRole('button', {name: '撤销'}).click()
+  await expect(betaMarks.first()).toHaveText('Beta')
+  await window.getByRole('button', {name: '重做'}).click()
+  await expect(betaMarks.first()).toHaveText('B')
+  await window.getByRole('button', {name: '返回首页'}).click()
+  await window.getByRole('button', {name: formattingPad}).click()
+  await expect(betaMarks.first()).toHaveText('B')
+  await expect(editor.locator('ul li').first().locator('.author-mark')).toHaveText('Alpha')
+  const historicalColors = await editor.evaluate(async (_element, {padId, revision}) => {
+    const response = await fetch(`/dopame/api/pads/${padId}/revisions/${revision}?authors=1`)
+    return (await response.json()).html
+  }, {padId: formattingPad, revision: beforeClear})
+  assert.match(historicalColors, /<span class="author[^"]+">Beta<\/span>/)
+  await window.getByRole('button', {name: '清除作者颜色'}).click()
+  const clearDialog = window.getByRole('dialog', {name: '清除整篇的作者颜色'})
+  await expect(clearDialog).toBeVisible()
+  await clearDialog.getByRole('button', {name: '取消'}).click()
+  await expect(betaMarks.first()).toHaveText('B')
+  await window.getByRole('button', {name: '清除作者颜色'}).click()
+  await clearDialog.getByRole('button', {name: '清除颜色'}).click()
+  await expect(editor.locator('.author-mark')).toHaveCount(0)
+  await expect(editor.locator('ul li')).toHaveCount(2)
+
   const remoteExcerpt = 'Remote presence excerpt'
   const remainingParticipant = await editor.evaluate(async (_editor, {id, excerpt}) => {
     const mapper = `test-presence-${id}`

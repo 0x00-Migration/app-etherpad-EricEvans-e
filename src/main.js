@@ -111,6 +111,7 @@ const state = {
   revisionCount: 0,
   dirty: false,
   saving: false,
+  authorshipEdit: null,
   composing: false,
   inputBefore: null,
   undoStack: [],
@@ -223,12 +224,6 @@ function authorAwareHtml({html, authorHtml}) {
     }
   }
   return parsed.body.innerHTML
-}
-
-function isAuthorshipElement(element) {
-  if (!(element instanceof HTMLElement)) return false
-  if (element.hasAttribute('data-author')) return true
-  return [...element.classList].some((className) => className.includes('author'))
 }
 
 function showAppError(error) {
@@ -517,7 +512,16 @@ function saveUndoState(html, group = 'command') {
 }
 
 function restoreUndoState(from, to) {
-  if (from.length === 0) return
+  if (from.length === 0 || state.authorshipEdit) return
+  const entry = from[from.length - 1]
+  if (typeof entry !== 'string') {
+    void applyAuthorshipEdit({undoRevision: entry.authorshipRevision}).then((result) => {
+      if (!result) return
+      from.pop()
+      if (result.authorshipRevision != null) to.push({authorshipRevision: result.authorshipRevision})
+    })
+    return
+  }
   const current = editor.innerHTML
   to.push(current)
   editor.innerHTML = from.pop()
@@ -625,7 +629,7 @@ async function refreshPad(padId, controller) {
       const revision = update.revisionCount - 1
       state.observedRevision = Math.max(state.observedRevision, revision)
       updateRevisionSlider(update.revisionCount)
-      if (update.html !== undefined && revision > state.baseRevision && !state.dirty && !state.saving && !state.composing) {
+      if (update.html !== undefined && revision > state.baseRevision && !state.dirty && !state.saving && !state.composing && !state.authorshipEdit) {
         replaceEditor(authorAwareHtml(update))
         state.baseRevision = revision
         state.pendingRemote = null
@@ -796,7 +800,8 @@ createForm.addEventListener('submit', async (event) => {
   }
 })
 
-async function finishSaving() {
+async function finishSaving({waitForAuthorship = true} = {}) {
+  if (waitForAuthorship) await state.authorshipEdit
   while (state.saving) await new Promise((resolve) => setTimeout(resolve, 30))
   if (!state.dirty) return
   clearTimeout(state.timer)
@@ -822,6 +827,10 @@ $('#new-pad').addEventListener('click', async () => {
 })
 
 editor.addEventListener('beforeinput', (event) => {
+  if (state.authorshipEdit) {
+    event.preventDefault()
+    return
+  }
   if (event.inputType === 'historyUndo') {
     event.preventDefault()
     restoreUndoState(state.undoStack, state.redoStack)
@@ -854,6 +863,10 @@ editor.addEventListener('input', (event) => {
 })
 editor.addEventListener('keydown', (event) => {
   if (state.readOnlyId || state.composing || event.isComposing) return
+  if (state.authorshipEdit) {
+    if (event.key !== 'Tab') event.preventDefault()
+    return
+  }
   if (event.key === 'Enter' && !event.ctrlKey && !event.metaKey && !event.altKey) {
     event.preventDefault()
     insertEditorBreak(event.shiftKey)
@@ -861,6 +874,12 @@ editor.addEventListener('keydown', (event) => {
   }
   if (!(event.ctrlKey || event.metaKey) || event.altKey) return
   const key = event.key.toLowerCase()
+  if (key === 'c' && event.shiftKey) {
+    event.preventDefault()
+    rememberSelection()
+    clearAuthorshipSelection(editorSelection, false)
+    return
+  }
   const command = {b: 'bold', i: 'italic', u: 'underline', z: event.shiftKey ? 'redo' : 'undo', y: 'redo'}[key]
   if (!command) return
   event.preventDefault()
@@ -1181,7 +1200,7 @@ function changeEditorLists(range, command) {
 }
 
 function applyFormat(command) {
-  if (state.readOnlyId) return
+  if (state.readOnlyId || state.authorshipEdit) return
   if (command === 'undo' || command === 'redo') {
     const undo = command === 'undo'
     restoreUndoState(undo ? state.undoStack : state.redoStack, undo ? state.redoStack : state.undoStack)
@@ -1189,6 +1208,10 @@ function applyFormat(command) {
   }
   rememberSelection()
   const range = editorSelection
+  if (command === 'clearAuthorship') {
+    clearAuthorshipSelection(range)
+    return
+  }
   if (!range || !editor.contains(range.commonAncestorContainer)) {
     editor.focus()
     return
@@ -1196,7 +1219,6 @@ function applyFormat(command) {
   editor.focus()
   const before = editor.innerHTML
   if (inlineFormats[command]) toggleInlineFormat(range, inlineFormats[command])
-  else if (command === 'clearAuthorship') clearAuthorshipSelection(range)
   else changeEditorLists(range, command)
   if (before === editor.innerHTML) return
   saveUndoState(before)
@@ -1204,24 +1226,74 @@ function applyFormat(command) {
   debounceSave()
 }
 
-function clearAuthorshipSelection(range) {
-  const root = range.commonAncestorContainer.nodeType === Node.ELEMENT_NODE
-    ? range.commonAncestorContainer
-    : range.commonAncestorContainer.parentElement
-  const candidates = new Set()
-  let parent = root instanceof Element ? root : root?.parentElement
-  while (parent && editor.contains(parent) && !isAuthorshipElement(parent)) parent = parent.parentElement
-  if (parent && editor.contains(parent)) candidates.add(parent)
-  for (const element of editor.querySelectorAll('*')) {
-    if (isAuthorshipElement(element) && range.intersectsNode(element)) candidates.add(element)
-  }
-  for (const element of candidates) {
-    element.removeAttribute('data-author')
-    element.style.removeProperty('--author-color')
-    element.style.removeProperty('--author-display-color')
-    for (const className of [...element.classList]) if (className.includes('author')) element.classList.remove(className)
-  }
+const clearAuthorshipModal = $('#clear-authorship-modal')
+const clearAuthorshipButton = $('[data-command="clearAuthorship"]')
+
+function applyAuthorshipEdit(change) {
+  if (state.authorshipEdit || state.readOnlyId || state.composing || !state.padId) return Promise.resolve(null)
+  const operation = (async () => {
+    try {
+      await finishSaving({waitForAuthorship: false})
+      setSyncStatus('pending', '本地更改尚未同步…')
+      const result = await request(padUrl('/authorship'), {
+        method: 'POST',
+        body: JSON.stringify({baseRevision: state.baseRevision, ...change, ...identity()}),
+      })
+      state.baseRevision = result.revisionCount - 1
+      state.observedRevision = Math.max(state.observedRevision, state.baseRevision)
+      let html = authorAwareHtml(result)
+      if (state.pendingRemote?.revision > state.baseRevision) {
+        state.baseRevision = state.pendingRemote.revision
+        html = state.pendingRemote.html
+      }
+      state.pendingRemote = null
+      replaceEditor(html)
+      updateRevisionSlider(state.baseRevision + 1)
+      setSyncStatus('ready', '已同步 · 实时协作已开启')
+      return result
+    } catch (error) {
+      setSyncStatus('error', '同步失败：{0}', error.message)
+      showAppError(error)
+      return null
+    }
+  })()
+  state.authorshipEdit = operation
+  return operation.finally(() => { state.authorshipEdit = null })
 }
+
+function clearAuthorshipSelection(range, confirmWhole = true) {
+  let selection
+  if (range && !range.collapsed && editor.contains(range.commonAncestorContainer)) {
+    const prefix = document.createRange()
+    prefix.selectNodeContents(editor)
+    prefix.setEnd(range.startContainer, range.startOffset)
+    const length = (text) => text.replace(/[\r\n]/g, '').length
+    const start = length(prefix.toString())
+    const end = start + length(range.toString())
+    const text = editor.textContent.replace(/[\r\n]/g, '')
+    if (start < end) selection = {start, end, text}
+  }
+  if (confirmWhole && (!selection || (selection.start === 0 && selection.end === selection.text.length))) {
+    setHidden(clearAuthorshipModal, false)
+    $('#cancel-clear-authorship').focus()
+    return
+  }
+  void applyAuthorshipEdit({selection}).then(recordAuthorshipEdit)
+}
+
+function recordAuthorshipEdit(result) {
+  if (result?.authorshipRevision != null) saveUndoState({authorshipRevision: result.authorshipRevision})
+}
+
+function closeAuthorshipModal() {
+  setHidden(clearAuthorshipModal, true)
+  clearAuthorshipButton.focus()
+}
+$('#cancel-clear-authorship').addEventListener('click', closeAuthorshipModal)
+$('#confirm-clear-authorship').addEventListener('click', () => {
+  closeAuthorshipModal()
+  void applyAuthorshipEdit({}).then(recordAuthorshipEdit)
+})
 
 document.addEventListener('selectionchange', rememberSelection)
 for (const button of document.querySelectorAll('#pad-toolbar .toolbar-group button')) {
@@ -1609,6 +1681,7 @@ $('#close-chat').addEventListener('click', dismissChat)
 
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape' || event.defaultPrevented) return
+  if (!clearAuthorshipModal.hidden) return closeAuthorshipModal()
   if (!$('#delete-confirm-modal').hidden) return $('#cancel-delete-pad').click()
   if (!$('#deletion-token-modal').hidden || editorPanel.hidden) return
   const active = (panel) => !panel.hidden && !panel.classList.contains('panel-closing')
