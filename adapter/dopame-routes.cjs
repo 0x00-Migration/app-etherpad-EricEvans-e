@@ -30,6 +30,8 @@ module.exports = (app, settings) => {
   const serverSettings = coreRequire('./node/utils/Settings')
   const exportHtml = coreRequire('./node/utils/ExportHtml.ts')
   const exportTxt = coreRequire('./node/utils/ExportTxt.ts')
+  const {getPadRaw} = coreRequire('./node/utils/ExportEtherpad.ts')
+  const {setPadRaw} = coreRequire('./node/utils/ImportEtherpad.ts')
   const {_analyzeLine} = coreRequire('./node/utils/ExportHelper.ts')
   const changeset = coreRequire('./static/js/Changeset.ts')
   const {Builder} = coreRequire('./static/js/Builder.ts')
@@ -129,13 +131,13 @@ module.exports = (app, settings) => {
     })
   }
 
-  const authorFor = async (body) => {
+  const authorFor = async (body, fallbackName = 'Dopame User') => {
     const mapper = body?.mapper
     if (typeof mapper !== 'string' || mapper.length < 8 || mapper.length > 160) {
       throw new Error('A valid author mapper is required')
     }
     const name = typeof body.name === 'string' ? body.name.trim().slice(0, 128) : ''
-    const author = await api.createAuthorIfNotExistsFor(mapper, name || 'Dopame User')
+    const author = await api.createAuthorIfNotExistsFor(mapper, name || fallbackName)
     return author.authorID
   }
 
@@ -170,6 +172,10 @@ module.exports = (app, settings) => {
   }
 
   app.use(express.json({limit: '2mb'}))
+  app.use('/dopame/api/pads/:padId/archive', express.text({
+    type: 'application/x-etherpad',
+    limit: serverSettings.importMaxFileSize,
+  }))
   const uiRoot = process.env.DOPAME_APP_WEB
   const homeHtml = fs.readFileSync(path.join(uiRoot, 'index.html'), 'utf8')
   const appScript = fs.readFileSync(path.join(uiRoot, 'app.js'), 'utf8')
@@ -551,6 +557,40 @@ module.exports = (app, settings) => {
     res.status(204).end()
   })
 
+  route(app, 'post', '/dopame/api/pads/:padId/archive', async (req, res) => {
+    const {padId} = req.params
+    if (!validPadId(padId)) throw new Error('Invalid Pad name')
+    const authorId = await authorFor({mapper: req.get('x-etherpad-mapper')}, '')
+    const result = await writePad(padId, async () => {
+      if (await pads.doesPadExist(padId)) {
+        return {conflict: true}
+      }
+      let records
+      try {
+        records = JSON.parse(req.body)
+      } catch {
+        throw new Error('Invalid Etherpad archive')
+      }
+      if (!records || typeof records !== 'object' || Array.isArray(records)) throw new Error('Invalid Etherpad archive')
+      const keys = Object.keys(records)
+      const rootKeys = keys.filter((key) => /^pad:[^:]+$/.test(key))
+      const archive = records[rootKeys[0]]
+      if (rootKeys.length !== 1 || typeof archive?.atext?.text !== 'string' ||
+        !Number.isSafeInteger(archive.head) || archive.head < 0 ||
+        !Number.isSafeInteger(archive.chatHead) || archive.chatHead < -1 ||
+        archive.head + archive.chatHead + 3 > keys.length) {
+        throw new Error('Invalid Etherpad archive')
+      }
+      await setPadRaw(padId, req.body, authorId)
+      const deletionToken = serverSettings.requireAuthentication || serverSettings.allowPadDeletionByAllUsers
+        ? null
+        : await deletionTokens.createDeletionTokenIfAbsent(padId)
+      return {padId, deletionToken}
+    })
+    if (result.conflict) return res.status(409).json({error: 'A Pad with this name already exists'})
+    res.status(201).json(result)
+  })
+
   route(app, 'post', '/dopame/api/pads/:padId/import', async (req, res) => {
     if (!validPadId(req.params.padId)) throw new Error('Invalid Pad name')
     await rejectReadOnly(req.params.padId, req.body)
@@ -649,6 +689,38 @@ module.exports = (app, settings) => {
       res.type('text/plain').set('Content-Disposition', `attachment; filename="${padId}.txt"`).send(text)
       return
     }
-    throw new Error('Export format must be html or text')
+    if (format === 'etherpad') {
+      const readOnlyId = req.query.readOnlyId
+      if (readOnlyId !== undefined &&
+        (typeof readOnlyId !== 'string' || !readOnlyManager.isReadOnlyId(readOnlyId) ||
+          (await resolvePadContext(readOnlyId)).padId !== padId)) {
+        throw new Error('Invalid read-only link')
+      }
+      const archive = await writePad(padId, async () => {
+        const name = readOnlyId || padId
+        const records = await getPadRaw(padId, readOnlyId, revision)
+        const root = records[`pad:${name}`]
+        // The raw exporter enumerates revision authors. Include chat-only authors for imports on another device.
+        const chatAuthors = new Set()
+        for (let index = 0; index <= root.chatHead; index++) {
+          const authorId = records[`pad:${name}:chat:${index}`]?.authorId
+          if (authorId && !records[`globalAuthor:${authorId}`]) chatAuthors.add(authorId)
+        }
+        await Promise.all([...chatAuthors].map(async (authorId) => {
+          const author = await authors.getAuthor(authorId)
+          if (author) records[`globalAuthor:${authorId}`] = {...author, padIDs: name}
+        }))
+        if (revision != null) {
+          records[`pad:${name}`] = {
+            ...root,
+            savedRevisions: (root.savedRevisions || []).filter(({revNum}) => revNum <= revision),
+          }
+        }
+        return JSON.stringify(records)
+      })
+      res.type('application/x-etherpad').set('Content-Disposition', `attachment; filename="${readOnlyId || padId}.etherpad"`).send(archive)
+      return
+    }
+    throw new Error('Export format must be html, text or etherpad')
   })
 }

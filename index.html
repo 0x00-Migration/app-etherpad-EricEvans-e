@@ -75,6 +75,7 @@
           <div class="timeslider-export-actions">
             <button id="timeslider-export-html" type="button" aria-label="导出此修订 HTML">导出 HTML</button>
             <button id="timeslider-export-text" type="button" aria-label="导出此修订纯文本">导出纯文本</button>
+            <button id="timeslider-export-etherpad" type="button" aria-label="导出此修订 Etherpad 归档">Etherpad 归档</button>
             <button id="timeslider-open-settings" type="button" aria-controls="timeslider-settings" aria-expanded="false">历史回放设置</button>
             <button id="timeslider-return-live" class="primary" type="button">返回实时 Pad</button>
           </div>
@@ -117,9 +118,10 @@
         <div id="export-actions" class="export-actions">
           <button id="export-html" type="button">导出 HTML</button>
           <button id="export-text" type="button">导出纯文本</button>
+          <button id="export-etherpad" type="button">导出 Etherpad 归档</button>
           <div id="import-actions" class="export-actions">
-            <label for="import-file">导入 HTML 或纯文本</label>
-            <input id="import-file" type="file" accept=".html,.htm,.txt,text/html,text/plain">
+            <button id="import-file" type="button">选择导入文件</button>
+            <span id="import-filename" role="status"></span>
             <button id="import-file-button" type="button" disabled>导入文件</button>
           </div>
         </div>
@@ -195,6 +197,20 @@
           <span id="deletion-token-copy-status" role="status"></span>
           <button id="deletion-token-ack" class="primary" type="button">我已保存</button>
         </div>
+      </section>
+
+      <section id="import-archive-modal" class="modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-labelledby="import-archive-title">
+        <form id="import-archive-form" class="panel deletion-token-card">
+          <h2 id="import-archive-title">导入 Etherpad 归档</h2>
+          <p>归档的修订历史和聊天记录将导入新的 Pad。</p>
+          <label class="setting-field" for="archive-pad-name">新 Pad 名称</label>
+          <input id="archive-pad-name" name="archivePadName" maxlength="64" autocomplete="off" required>
+          <p id="archive-import-error" class="error" role="alert"></p>
+          <div class="confirm-actions">
+            <button id="cancel-archive-import" type="button">取消</button>
+            <button class="primary" type="submit">导入为新 Pad</button>
+          </div>
+        </form>
       </section>
 
       <section id="clear-authorship-modal" class="modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-labelledby="clear-authorship-title">

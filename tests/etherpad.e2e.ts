@@ -568,4 +568,62 @@ test('creates, formats, replays and exports a pad', {timeout: 180000}, async ({a
   await window.getByRole('button', {name: '打开分享链接'}).click()
   await expect(editor).toHaveAttribute('contenteditable', 'true')
   await expect(window.getByRole('button', {name: '加粗'})).toBeEnabled()
+
+  await editor.evaluate(async (_element, id) => {
+    const path = `/dopame/api/pads/${id}`
+    const author = {mapper: 'archive-test-author', name: 'Archive author'}
+    const response = await fetch(`${path}/chat`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({...author, text: 'Archive conversation'}),
+    })
+    if (!response.ok) throw new Error(`Chat save failed: ${response.status}`)
+    const pad = await fetch(path).then((result) => result.json())
+    const bookmark = await fetch(`${path}/saved-revisions`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({...author, revision: pad.revisionCount - 1}),
+    })
+    if (!bookmark.ok) throw new Error(`Bookmark save failed: ${bookmark.status}`)
+  }, formattingPad)
+  const archivePath = join(home, `${formattingPad}.etherpad`)
+  await window.getByRole('button', {name: '导入/导出'}).click()
+  await window.getByRole('button', {name: '导出 Etherpad 归档'}).click()
+  await acde.chooseSaveFile(archivePath)
+  await window.getByRole('button', {name: '下载文件'}).click()
+  await expect.poll(async () => readFile(archivePath, 'utf8').catch(() => '')).toContain('Archive conversation')
+  const archive = JSON.parse(await readFile(archivePath, 'utf8'))
+  assert.ok(archive[`pad:${formattingPad}`].head > 1)
+  assert.match(archive[`pad:${formattingPad}`].atext.text, /Remote presence excerpt/)
+  assert.equal(archive[`pad:${formattingPad}`].savedRevisions.length, 1)
+  const chatAuthorId = archive[`pad:${formattingPad}:chat:0`].userId
+  assert.equal(archive[`globalAuthor:${chatAuthorId}`].name, 'Archive author')
+  await window.getByRole('button', {name: '关闭导入导出'}).click()
+
+  await window.getByRole('button', {name: '打开历史版本'}).click()
+  await window.locator('#revision-slider').focus()
+  await window.keyboard.press('Home')
+  await expect(window.locator('#revision-label')).toHaveText(/修订 1 \/ 共 /)
+  await window.getByRole('button', {name: '导出此修订 Etherpad 归档'}).click()
+  const historyArchive = JSON.parse(await window.locator('#export-preview').evaluate((element) => element.textContent!))
+  assert.equal(historyArchive[`pad:${formattingPad}`].head, 0)
+  assert.equal(historyArchive[`pad:${formattingPad}`].chatHead, -1)
+  assert.deepEqual(historyArchive[`pad:${formattingPad}`].savedRevisions, [])
+  assert.equal(historyArchive[`pad:${formattingPad}:revs:1`], undefined)
+  await window.getByRole('button', {name: '返回实时 Pad'}).click()
+  await window.getByRole('button', {name: '导入/导出'}).click()
+  await acde.chooseFiles([archivePath])
+  await window.locator('#import-file').click()
+  await window.getByRole('button', {name: '导入文件', exact: true}).click()
+  await window.getByLabel('新 Pad 名称').fill(formattingPad)
+  await window.getByRole('button', {name: '导入为新 Pad'}).click()
+  await expect(window.locator('#archive-import-error')).toContainText('A Pad with this name already exists')
+  const copiedPad = `${formattingPad}-copy`
+  await window.getByLabel('新 Pad 名称').fill(copiedPad)
+  await window.getByRole('button', {name: '导入为新 Pad'}).click()
+  await window.getByRole('button', {name: '我已保存'}).click()
+  await expect(window.getByRole('heading', {name: copiedPad})).toBeVisible()
+  await expect(editor).toContainText(remoteExcerpt)
+  await expect(window.locator('#revision-slider')).toHaveAttribute('max', String(archive[`pad:${formattingPad}`].head))
+  await expect(window.locator('#chat-messages')).toContainText('Archive conversation')
+  await window.getByRole('button', {name: '打开历史版本'}).click()
+  await expect(window.locator('#timeslider-markers button')).toHaveCount(1)
 })

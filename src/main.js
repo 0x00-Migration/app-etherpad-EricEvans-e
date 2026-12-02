@@ -665,6 +665,7 @@ async function openPad(padId, {readOnlyId = null, deletionToken = null} = {}) {
   editor.contentEditable = String(!state.readOnlyId)
   setHidden($('#import-actions'), !!state.readOnlyId)
   importFile.disabled = !!state.readOnlyId
+  selectImportFile(null)
   state.authorName = localStorage.getItem('etherpad.author-name') || 'Dopame 用户'
   state.revisionCount = pad.revisionCount
   state.baseRevision = pad.revisionCount - 1
@@ -1615,30 +1616,40 @@ function restorePadViewFromUrl() {
 window.addEventListener('popstate', restorePadViewFromUrl)
 window.addEventListener('hashchange', restorePadViewFromUrl)
 
+const exportFormats = {
+  html: ['HTML 导出', '.html'],
+  text: ['纯文本导出', '.txt'],
+  etherpad: ['Etherpad 归档', '.etherpad'],
+}
+
 async function showExport(format, revision = null) {
   showTimesliderSettings(false)
   if (revision == null) await finishSaving()
-  const query = revision == null ? '' : `?revision=${encodeURIComponent(revision)}`
-  const response = await request(padUrl(`/export/${format}${query}`))
-  state.export = {format, content: response}
-  uiLanguage.text(exportTitle, format === 'html' ? 'HTML 导出' : '纯文本导出')
-  exportPreview.textContent = response
+  const query = new URLSearchParams()
+  if (revision != null) query.set('revision', String(revision))
+  if (state.readOnlyId) query.set('readOnlyId', state.readOnlyId)
+  const padId = state.padId
+  const response = await request(padUrl(`/export/${format}?${query}`))
+  if (state.padId !== padId) return
+  const [title, extension] = exportFormats[format]
+  state.export = {format, content: response, filename: `${state.readOnlyId || padId}${extension}`}
+  uiLanguage.text(exportTitle, title)
+  exportPreview.textContent = format === 'etherpad' && response.length > 32_768 ? `${response.slice(0, 32_768)}…` : response
   setHidden(exportPreview, false)
   exportStatus.textContent = ''
   setHidden(downloadButton, false)
   setHidden(exportActions, true)
   setHidden(exportPanel, false)
 }
-$('#export-html').addEventListener('click', () => showExport('html').catch(showPadError))
-$('#export-text').addEventListener('click', () => showExport('text').catch(showPadError))
-$('#timeslider-export-html').addEventListener('click', () => showExport('html', Number(revisionSlider.value)).catch(showPadError))
-$('#timeslider-export-text').addEventListener('click', () => showExport('text', Number(revisionSlider.value)).catch(showPadError))
+for (const format of Object.keys(exportFormats)) {
+  $(`#export-${format}`).addEventListener('click', () => showExport(format).catch(showPadError))
+  $(`#timeslider-export-${format}`).addEventListener('click', () => showExport(format, Number(revisionSlider.value)).catch(showPadError))
+}
 downloadButton.addEventListener('click', async () => {
   if (!state.export) return
-  const {format, content} = state.export
-  const extension = format === 'html' ? '.html' : '.txt'
+  const {content, filename} = state.export
   try {
-    const file = await showSaveFilePicker({suggestedName: `${state.padId}${extension}`})
+    const file = await showSaveFilePicker({suggestedName: filename})
     const stream = await file.createWritable()
     await stream.write(content)
     await stream.close()
@@ -1648,11 +1659,76 @@ downloadButton.addEventListener('click', async () => {
   }
 })
 
-importFile.addEventListener('change', () => { importFileButton.disabled = !importFile.files?.length })
+let selectedImportFile = null
+function selectImportFile(file) {
+  selectedImportFile = file
+  $('#import-filename').textContent = file?.name || ''
+  importFileButton.disabled = !file
+}
+importFile.addEventListener('click', async () => {
+  if (state.readOnlyId) return
+  const controller = state.updatesController
+  try {
+    const [handle] = await showOpenFilePicker({types: [{
+      description: uiLanguage.get('导入 HTML、纯文本或 Etherpad 归档'),
+      accept: {'text/html': ['.html', '.htm'], 'text/plain': ['.txt'], 'application/x-etherpad': ['.etherpad']},
+    }]})
+    const file = await handle.getFile()
+    if (controller === state.updatesController) selectImportFile(file)
+  } catch (error) {
+    if (error.name !== 'AbortError') uiLanguage.text(exportStatus, '导入失败：{0}', error.message)
+  }
+})
+const archiveModal = $('#import-archive-modal')
+const archiveForm = $('#import-archive-form')
+const archiveName = $('#archive-pad-name')
+const archiveError = $('#archive-import-error')
+const archiveSubmit = archiveForm.querySelector('button[type="submit"]')
+
+function closeArchiveImport() {
+  if (archiveSubmit.disabled) return
+  setHidden(archiveModal, true)
+  importFileButton.focus()
+}
+$('#cancel-archive-import').addEventListener('click', closeArchiveImport)
+archiveForm.addEventListener('submit', async (event) => {
+  event.preventDefault()
+  const file = selectedImportFile
+  if (archiveSubmit.disabled || !file || state.readOnlyId) return
+  const name = archiveName.value.trim()
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(name)) {
+    uiLanguage.text(archiveError, 'Pad 名称仅支持 1–64 位字母、数字、下划线和连字符。')
+    return
+  }
+  archiveSubmit.disabled = true
+  archiveError.textContent = ''
+  try {
+    await finishSaving()
+    const result = await request(`/dopame/api/pads/${encodeURIComponent(name)}/archive`, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/x-etherpad', 'X-Etherpad-Mapper': authorMapper},
+      body: await file.text(),
+    })
+    await openPad(result.padId, {deletionToken: result.deletionToken})
+    setHidden(archiveModal, true)
+    selectImportFile(null)
+  } catch (error) {
+    uiLanguage.text(archiveError, '导入失败：{0}', error.message)
+  } finally {
+    archiveSubmit.disabled = false
+  }
+})
 importFileButton.addEventListener('click', async () => {
   if (state.readOnlyId) return
-  const file = importFile.files?.[0]
+  const file = selectedImportFile
   if (!file) return
+  if (/\.etherpad$/i.test(file.name)) {
+    archiveName.value = ''
+    archiveError.textContent = ''
+    setHidden(archiveModal, false)
+    archiveName.focus()
+    return
+  }
   try {
     if (file.size > 1_000_000) throw new Error(uiLanguage.get('文件超过 1 MB'))
     const content = await file.text()
@@ -1666,8 +1742,7 @@ importFileButton.addEventListener('click', async () => {
     updateRevisionSlider(result.revisionCount)
     updateLineNumbers()
     uiLanguage.text(exportStatus, '已导入 {0}', file.name)
-    importFile.value = ''
-    importFileButton.disabled = true
+    selectImportFile(null)
   } catch (error) {
     uiLanguage.text(exportStatus, '导入失败：{0}', error.message)
   }
@@ -1683,7 +1758,7 @@ function dismissPadPanel(panel, buttonId) {
   if (panel === usersPanel) state.usersOpen = false
   let trigger = $(`#${buttonId}`)
   if (panel === exportPanel) {
-    if (!historyPanel.hidden) trigger = $(state.export?.format === 'text' ? '#timeslider-export-text' : '#timeslider-export-html')
+    if (!historyPanel.hidden) trigger = $(`#timeslider-export-${state.export?.format || 'html'}`)
     state.export = null
   }
   dismissPanel(panel, trigger)
@@ -1731,6 +1806,7 @@ $('#close-chat').addEventListener('click', dismissChat)
 
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape' || event.defaultPrevented) return
+  if (!archiveModal.hidden) return closeArchiveImport()
   if (!clearAuthorshipModal.hidden) return closeAuthorshipModal()
   if (!$('#delete-confirm-modal').hidden) return $('#cancel-delete-pad').click()
   if (!$('#deletion-token-modal').hidden || editorPanel.hidden) return

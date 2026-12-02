@@ -189,7 +189,7 @@ button.danger:hover { background: #bc1e2e; }
 .timeslider-heading { display:flex; align-items:center; justify-content:space-between; gap:18px; padding:14px 4.5%; background:#fff8df; border-bottom:1px solid #e9dcac; }
 .timeslider-heading h1 { margin:0; font-size:21px; }
 .timeslider-authors { min-height:1em; margin:2px 0 0; color:var(--muted); font-size:13px; }
-.timeslider-export-actions { display:flex; gap:8px; }
+.timeslider-export-actions { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; }
 .timeslider-controls { display:flex; min-height:56px; align-items:center; gap:8px; padding:6px 12px; background:#fff; border-bottom:1px solid var(--line); }
 .timeslider-controls button { min-width:36px; }
 .timeslider-track-wrap { position:relative; display:flex; min-width:80px; flex:1; align-items:center; }
