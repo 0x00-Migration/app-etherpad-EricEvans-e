@@ -30,6 +30,14 @@ Etherpad 的 Dopame 桌面应用。同一台 Dopame OS 设备上的多个窗口�
 
 构建环境使用 Git、Node.js 24、Corepack、Bun 1.4.5、`tar` 与 acdev 0.1.3。Linux CI 产物适用于 x86-64 Dopame OS。Windows 上可单窗口预览。首次启动时界面等待后端展开归档。
 
+使用下列命令安装仓库 CI 使用的 acdev 版本。官方 acdev 2.0 的构建命令只支持静态应用，Etherpad 随包的后端由 0.1.3 构建器处理。
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/0x00-Community/acdev/07339cef2622505c2b5b919bdb6548901f17f6de/scripts/release/install.sh \
+  | sh -s -- --version 0.1.3 --no-modify-path
+export PATH="$HOME/.acdev/bin:$PATH"
+```
+
 ```sh
 git submodule update --init --recursive
 bun install --frozen-lockfile

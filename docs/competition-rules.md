@@ -64,7 +64,9 @@ Etherpad 卡片的完整提示为“编辑器是 iframe + contentEditable，先�
 
 ### 当前工具版本的文件打包核验
 
-CI 通过官方源码中固定的安装脚本安装 acdev 0.1.3。官网下载入口现提供 2.x 安装脚本，二者运行时文件名不同。[0.1.3 兼容安装脚本](https://github.com/0x00-Community/acdev/blob/07339cef2622505c2b5b919bdb6548901f17f6de/scripts/release/install.sh)
+CI 通过官方源码中固定的安装脚本安装 acdev 0.1.3。官网下载入口提供的 2.x 安装脚本使用另一种运行时文件名。[0.1.3 兼容安装脚本](https://github.com/0x00-Community/acdev/blob/07339cef2622505c2b5b919bdb6548901f17f6de/scripts/release/install.sh)
+
+2026-12-03 使用官网提供的 acdev 2.0.0 实测。配置检查通过，构建器拒绝含 `backend` 的项目。源码中这一限制也适用于 `--web-root`。当前仓库按 README 的 0.1.3 命令复建，CI 使用同一工具版本。[acdev 2.0.0 构建器源码](https://github.com/0x00-Community/acdev/blob/v2.0.0/scripts/cli/build.mjs)
 
 CI 当前固定 acdev 0.1.3。该版本安装目录随附的 Backend 与 `acde.config.jsonc` 参考只列 `backend.entry`、`backend.port` 和应用的 `public`，没有说明 `backend.files`。对 acdev 0.1.3 做了最小项目检查：`acdev check` 接受 `backend.files`，但 `acdev build` 没有把该字段中的目录放入 `backend/`。因此当前 Etherpad 包把运行时归档及 UI 文件放在 `public/`，并在应用数据目录展开归档；仅配置 `backend.files` 不足以确保目录被打包。验收前仍须针对 CI 固定版本检查成品内容。
 
