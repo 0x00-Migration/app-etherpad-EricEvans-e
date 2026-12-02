@@ -111,6 +111,7 @@ async function prepare() {
   for (const [file, source] of Object.entries({
     'index.html': 'index.html', 'app.js': 'src/main.js', 'app.css': 'src/main.css',
     'dopame-routes.cjs': 'adapter/dopame-routes.cjs', 'changeset.cjs': 'adapter/changeset.cjs',
+    'pad-update-signal.cjs': 'adapter/pad-update-signal.cjs',
   })) {
     await fs.copyFile(path.join(projectRoot, source), path.join(ui, file))
   }

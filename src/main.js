@@ -25,12 +25,14 @@ const state = {
   padId: null,
   authorName: 'Dopame 用户',
   baseRevision: 0,
+  observedRevision: 0,
+  pendingRemote: null,
   revisionCount: 0,
   dirty: false,
   saving: false,
   composing: false,
   timer: null,
-  pollTimer: null,
+  updatesController: null,
   chatHead: -1,
   export: null,
   historyRevision: null,
@@ -61,7 +63,7 @@ const debounceSave = () => {
   syncStatus.textContent = '本地更改尚未同步…'
   syncStatus.dataset.state = 'pending'
   clearTimeout(state.timer)
-  state.timer = setTimeout(savePad, 450)
+  state.timer = setTimeout(savePad, 180)
 }
 
 async function savePad() {
@@ -72,10 +74,18 @@ async function savePad() {
     const result = await request(padUrl(), {method: 'PUT', body: JSON.stringify({html, baseRevision: state.baseRevision, ...identity()})})
     state.dirty = editor.innerHTML !== html
     state.baseRevision = result.revisionCount - 1
+    state.observedRevision = Math.max(state.observedRevision, state.baseRevision)
     if (!state.dirty && result.html !== html) {
       // Normalize the confirmed revision before the next edit. Keep the caret
       // at the same text offset where the platform supplied one.
       replaceEditor(result.html)
+    }
+    if (state.pendingRemote && state.pendingRemote.revision <= state.baseRevision) {
+      state.pendingRemote = null
+    } else if (!state.dirty && state.pendingRemote) {
+      replaceEditor(state.pendingRemote.html)
+      state.baseRevision = state.pendingRemote.revision
+      state.pendingRemote = null
     }
     syncStatus.textContent = state.dirty ? '还有更改等待同步…' : '已同步 · 实时协作已开启'
     syncStatus.dataset.state = state.dirty ? 'pending' : 'ready'
@@ -97,29 +107,16 @@ function updateRevisionSlider(count) {
   restoreButton.disabled = count < 1 || state.historyRevision == null
 }
 
-async function refreshPad() {
-  const padId = state.padId
-  if (!padId) return
-  try {
-    const pad = await request(padUrl(`?since=${state.baseRevision + 1}`))
-    if (padId !== state.padId) return
-    if (pad && !state.dirty && !state.saving && !state.composing && pad.revisionCount - 1 > state.baseRevision) {
-      replaceEditor(pad.html)
-      state.baseRevision = pad.revisionCount - 1
-      syncStatus.textContent = '收到其他窗口的更新 · 已同步'
-      syncStatus.dataset.state = 'ready'
-    }
-    if (pad) updateRevisionSlider(pad.revisionCount)
-    if (!state.dirty && !state.saving && syncStatus.dataset.state === 'error') {
-      syncStatus.textContent = '已连接 · 已同步'
-      syncStatus.dataset.state = 'ready'
-    }
-  } catch (error) {
-    if (padId !== state.padId) return
-    syncStatus.textContent = `连接中断：${error.message}`
-    syncStatus.dataset.state = 'error'
+function appendChatMessages(messages) {
+  for (const message of messages) {
+    if (message.index <= state.chatHead) continue
+    const item = document.createElement('li')
+    const author = document.createElement('strong')
+    author.textContent = `${message.userName || '协作者'}：`
+    item.append(author, document.createTextNode(message.text))
+    chatList.append(item)
+    state.chatHead = Math.max(state.chatHead, message.index ?? state.chatHead + 1)
   }
-  await refreshChat()
 }
 
 async function refreshChat() {
@@ -128,17 +125,41 @@ async function refreshChat() {
   try {
     const result = await request(padUrl(`/chat?after=${state.chatHead}`))
     if (padId !== state.padId) return
-    for (const message of result.messages) {
-      if (message.index <= state.chatHead) continue
-      const item = document.createElement('li')
-      const author = document.createElement('strong')
-      author.textContent = `${message.userName || '协作者'}：`
-      item.append(author, document.createTextNode(message.text))
-      chatList.append(item)
-      state.chatHead = Math.max(state.chatHead, message.index ?? state.chatHead + 1)
-    }
+    appendChatMessages(result.messages)
   } catch (error) {
     chatError.textContent = error.message
+  }
+}
+
+async function refreshPad(padId, controller) {
+  const {signal} = controller
+  while (state.padId === padId && !signal.aborted) {
+    try {
+      const update = await request(padUrl(`/updates?revision=${state.observedRevision}&chatAfter=${state.chatHead}`), {signal})
+      if (state.padId !== padId) return
+      if (!update) continue
+
+      const revision = update.revisionCount - 1
+      state.observedRevision = Math.max(state.observedRevision, revision)
+      updateRevisionSlider(update.revisionCount)
+      if (update.html !== undefined && revision > state.baseRevision && !state.dirty && !state.saving && !state.composing) {
+        replaceEditor(update.html)
+        state.baseRevision = revision
+        state.pendingRemote = null
+        syncStatus.textContent = '收到其他窗口的更新 · 已同步'
+        syncStatus.dataset.state = 'ready'
+      } else if (update.html !== undefined && revision > state.baseRevision) {
+        if (!state.pendingRemote || revision > state.pendingRemote.revision) {
+          state.pendingRemote = {revision, html: update.html}
+        }
+      }
+      appendChatMessages(update.messages)
+    } catch (error) {
+      if (signal.aborted || state.padId !== padId) return
+      syncStatus.textContent = `连接中断：${error.message}`
+      syncStatus.dataset.state = 'error'
+      await new Promise((resolve) => setTimeout(resolve, 700))
+    }
   }
 }
 
@@ -148,11 +169,13 @@ async function openPad(padId) {
   if (state.padId === name) return
   await finishSaving()
   const pad = await request(`/dopame/api/pads/${encodeURIComponent(name)}`)
-  clearInterval(state.pollTimer)
+  state.updatesController?.abort()
   state.padId = name
   state.authorName = localStorage.getItem('etherpad.author-name') || 'Dopame 用户'
   state.revisionCount = pad.revisionCount
   state.baseRevision = pad.revisionCount - 1
+  state.observedRevision = state.baseRevision
+  state.pendingRemote = null
   state.chatHead = -1
   chatList.replaceChildren()
   state.dirty = false
@@ -165,7 +188,9 @@ async function openPad(padId) {
   syncStatus.textContent = '已连接 · 实时协作已开启'
   syncStatus.dataset.state = 'ready'
   updateRevisionSlider(pad.revisionCount)
-  state.pollTimer = setInterval(refreshPad, 700)
+  const controller = new AbortController()
+  state.updatesController = controller
+  void refreshPad(name, controller)
   rememberPad(name)
   setWindowTitle(`${name} · Etherpad`)
   void refreshChat()
@@ -216,7 +241,8 @@ async function finishSaving() {
 $('#new-pad').addEventListener('click', async () => {
   try { await finishSaving() }
   catch (error) { syncStatus.textContent = error.message; return }
-  clearInterval(state.pollTimer)
+  state.updatesController?.abort()
+  state.updatesController = null
   state.padId = null
   state.historyRequest++
   state.export = null
@@ -254,29 +280,37 @@ function selectRange(range) {
 
 function replaceEditor(html) {
   const selection = getSelection()
-  let offset
-  if (document.activeElement === editor && selection.anchorNode && editor.contains(selection.anchorNode)) {
-    const before = document.createRange()
-    before.selectNodeContents(editor)
-    before.setEnd(selection.anchorNode, selection.anchorOffset)
-    offset = before.toString().length
+  let offsets
+  if (document.activeElement === editor && selection.rangeCount > 0) {
+    const selected = selection.getRangeAt(0)
+    if (editor.contains(selected.startContainer) && editor.contains(selected.endContainer)) {
+      const beforeStart = document.createRange()
+      beforeStart.selectNodeContents(editor)
+      beforeStart.setEnd(selected.startContainer, selected.startOffset)
+      const beforeEnd = document.createRange()
+      beforeEnd.selectNodeContents(editor)
+      beforeEnd.setEnd(selected.endContainer, selected.endOffset)
+      offsets = {start: beforeStart.toString().length, end: beforeEnd.toString().length}
+    }
   }
   editor.innerHTML = html
-  if (offset === undefined) return
-  const range = document.createRange()
-  const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT)
-  let node
-  while ((node = walker.nextNode())) {
-    if (offset <= node.length) {
-      range.setStart(node, offset)
-      range.collapse(true)
-      selectRange(range)
-      return
+  if (!offsets) return
+
+  function positionAt(textOffset) {
+    const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT)
+    let node
+    while ((node = walker.nextNode())) {
+      if (textOffset <= node.length) return {node, offset: textOffset}
+      textOffset -= node.length
     }
-    offset -= node.length
+    return {node: editor, offset: editor.childNodes.length}
   }
-  range.selectNodeContents(editor)
-  range.collapse(false)
+
+  const start = positionAt(offsets.start)
+  const end = positionAt(offsets.end)
+  const range = document.createRange()
+  range.setStart(start.node, start.offset)
+  range.setEnd(end.node, end.offset)
   selectRange(range)
 }
 
@@ -483,6 +517,8 @@ import('acde:window').then(({window: self}) => {
   self.on('beforeclose', async () => {
     try { await finishSaving() }
     catch (error) { showPadError(error); return false }
+    state.updatesController?.abort()
+    state.updatesController = null
     return true
   })
 }).catch((error) => console.error('Dopame window request bridge unavailable', error))

@@ -25,7 +25,11 @@ test('builds a relocatable Etherpad archive for this platform', async () => {
     assert.equal(await extractRuntime(packageDir, data), runtime)
     const entry = path.join(runtime, 'src', 'node', 'server.ts')
     assert.equal(await fs.realpath(path.join(runtime, 'node_modules', 'ep_etherpad-lite', 'node', 'server.ts')), await fs.realpath(entry))
-    for (const [file, source] of [['index.html', 'index.html'], ['app.js', 'src/main.js'], ['app.css', 'src/main.css']]) {
+    for (const [file, source] of [
+      ['index.html', 'index.html'], ['app.js', 'src/main.js'], ['app.css', 'src/main.css'],
+      ['dopame-routes.cjs', 'adapter/dopame-routes.cjs'], ['changeset.cjs', 'adapter/changeset.cjs'],
+      ['pad-update-signal.cjs', 'adapter/pad-update-signal.cjs'],
+    ]) {
       assert.equal(await fs.readFile(path.join(path.dirname(packageDir), 'etherpad-ui', file), 'utf8'), await fs.readFile(new URL(`../${source}`, import.meta.url), 'utf8'))
     }
   } finally {

@@ -4,11 +4,15 @@ const {createRequire} = require('node:module')
 const path = require('node:path')
 const fs = require('node:fs')
 const makePatch = require('./changeset.cjs')
+const createPadUpdateSignal = require('./pad-update-signal.cjs')
 
 
 const validPadId = (value) => typeof value === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(value)
 const bodyFragment = (html) => html.replace(/^<!doctype html><html[^>]*><body>/i, '').replace(/<\/body><\/html>\s*$/i, '')
-const fail = (res, error) => res.status(400).json({error: error?.message || String(error)})
+const fail = (res, error) => {
+  if (res.destroyed || res.writableEnded) return
+  res.status(400).json({error: error?.message || String(error)})
+}
 const route = (app, method, url, handler) => {
   app[method](url, (req, res) => Promise.resolve()
     .then(() => handler(req, res))
@@ -26,6 +30,7 @@ module.exports = (app, settings) => {
   const {collectPadHTML} = coreRequire('./node/utils/ImportHtml.ts')
   const {updatePadClients} = coreRequire('./node/handler/PadMessageHandler.ts')
   const writes = new Map()
+  const padUpdates = createPadUpdateSignal()
 
   function writePad(padId, operation) {
     const current = (writes.get(padId) || Promise.resolve()).then(operation)
@@ -39,6 +44,42 @@ module.exports = (app, settings) => {
     const {revisions: head} = await api.getRevisionsCount(padId)
     const {html} = await api.getHTML(padId, head)
     return {padId, html: bodyFragment(html), revisionCount: head + 1}
+  }
+
+  async function readUpdateState(padId) {
+    await writes.get(padId)
+    const [{revisions}, {chatHead}] = await Promise.all([
+      api.getRevisionsCount(padId),
+      api.getChatHead(padId),
+    ])
+    return {revision: revisions, chatHead}
+  }
+
+  async function readMessages(padId, after, head) {
+    const start = Math.max(0, after + 1)
+    if (head < start) return []
+    const result = await api.getChatHistory(padId, start, head)
+    return (result.messages || []).map((message, index) => ({
+      ...message,
+      index: start + index,
+      userName: message.displayName || message.userName,
+    }))
+  }
+
+  function waitForPadUpdate(subscription, req, res) {
+    let timeout
+    let onDisconnect
+    const disconnected = new Promise((resolve) => {
+      onDisconnect = resolve
+      req.once('aborted', onDisconnect)
+      res.once('close', onDisconnect)
+    })
+    const expired = new Promise((resolve) => { timeout = setTimeout(resolve, 15_000) })
+    return Promise.race([subscription.promise, disconnected, expired]).finally(() => {
+      clearTimeout(timeout)
+      req.off('aborted', onDisconnect)
+      res.off('close', onDisconnect)
+    })
   }
 
   const authorFor = async (body) => {
@@ -81,6 +122,46 @@ module.exports = (app, settings) => {
     res.json(await snapshot(padId))
   })
 
+  route(app, 'get', '/dopame/api/pads/:padId/updates', async (req, res) => {
+    if (!validPadId(req.params.padId)) throw new Error('Invalid pad name')
+    const afterRevision = Number(req.query.revision ?? -1)
+    const afterChat = Number(req.query.chatAfter ?? -1)
+    if (!Number.isSafeInteger(afterRevision) || afterRevision < -1) throw new Error('Invalid revision cursor')
+    if (!Number.isSafeInteger(afterChat) || afterChat < -1) throw new Error('Invalid chat cursor')
+
+    const padId = req.params.padId
+    let current = await readUpdateState(padId)
+    if (current.revision <= afterRevision && current.chatHead <= afterChat) {
+      const subscription = padUpdates.subscribe(padId)
+      try {
+        current = await readUpdateState(padId)
+        if (current.revision <= afterRevision && current.chatHead <= afterChat) {
+          await waitForPadUpdate(subscription, req, res)
+        }
+        if (req.aborted || res.destroyed) return
+        current = await readUpdateState(padId)
+      } finally {
+        subscription.cancel()
+      }
+    }
+    if (req.aborted || res.destroyed) return
+
+    const hasPadUpdate = current.revision > afterRevision
+    const messages = await readMessages(padId, afterChat, current.chatHead)
+    if (!hasPadUpdate && messages.length === 0) return res.status(204).end()
+
+    const update = {
+      revisionCount: current.revision + 1,
+      chatHead: current.chatHead,
+      messages,
+    }
+    if (hasPadUpdate) {
+      const {html} = await api.getHTML(padId, String(current.revision))
+      update.html = bodyFragment(html)
+    }
+    res.json(update)
+  })
+
   route(app, 'put', '/dopame/api/pads/:padId', async (req, res) => {
     if (!validPadId(req.params.padId)) throw new Error('Invalid pad name')
     if (typeof req.body?.html !== 'string' || req.body.html.length > 1_000_000) throw new Error('Pad HTML is missing or too large')
@@ -104,6 +185,7 @@ module.exports = (app, settings) => {
       await updatePadClients(pad)
       return snapshot(padId)
     })
+    padUpdates.notify(padId)
     res.json(result)
   })
 
@@ -124,6 +206,7 @@ module.exports = (app, settings) => {
     if (!Number.isSafeInteger(revision) || revision < 0) throw new Error('Invalid revision number')
     const authorId = await authorFor(req.body)
     await writePad(req.params.padId, () => api.restoreRevision(req.params.padId, revision, authorId))
+    padUpdates.notify(req.params.padId)
     res.json({ok: true})
   })
 
@@ -132,10 +215,7 @@ module.exports = (app, settings) => {
     const {chatHead} = await api.getChatHead(req.params.padId)
     const after = Number(req.query.after ?? -1)
     if (!Number.isSafeInteger(after) || after < -1) throw new Error('Invalid chat cursor')
-    const start = Math.max(0, after + 1)
-    if (chatHead < start) return res.json({head: chatHead, messages: []})
-    const result = await api.getChatHistory(req.params.padId, start, chatHead)
-    const messages = (result.messages || []).map((message, index) => ({...message, index: start + index, userName: message.displayName || message.userName}))
+    const messages = await readMessages(req.params.padId, after, chatHead)
     res.json({head: chatHead, messages})
   })
 
@@ -145,6 +225,7 @@ module.exports = (app, settings) => {
     if (typeof text !== 'string' || !text.trim() || text.length > 4000) throw new Error('聊天消息需要为 1–4000 个字符')
     const authorId = await authorFor(req.body)
     await writePad(req.params.padId, () => api.appendChatMessage(req.params.padId, text.trim(), authorId, Date.now()))
+    padUpdates.notify(req.params.padId)
     res.status(201).json({ok: true})
   })
 

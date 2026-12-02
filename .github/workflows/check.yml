@@ -44,7 +44,7 @@ jobs:
       - run: acdev --version
       - run: bun install --frozen-lockfile
       - run: node scripts/prepare-etherpad.mjs
-      - run: node --test tests/backend-data.test.mjs tests/prepare-etherpad.test.mjs
+      - run: node --test tests/backend-data.test.mjs tests/prepare-etherpad.test.mjs tests/pad-update-signal.test.mjs
       - run: acdev check --platform linux
       - run: acdev build
       - run: acdev test tests/etherpad.e2e.ts --bail --timeout 180000
