@@ -13,6 +13,12 @@
 - Timeslider 页面结构与播放条见 `src/templates/timeslider.html`、`src/static/js/broadcast_slider.ts` 和 `src/static/js/broadcast.ts`。
 - Settings、Share、参与者和删除令牌结构见 `src/templates/pad.html`、`src/static/js/pad_editor.ts`、`src/static/js/pad_userlist.ts` 与 `src/node/db/PadDeletionManager.ts`。
 
+## 运行时约束与待确认路线
+
+2026-12-02 在当前 Dopame OS 上实测，普通 DOM 页面可用，动态创建的 iframe 节点没有 `contentWindow` 和 `contentDocument`。直接运行上游 `/p/:pad` 页面时，Pad 工具栏加载，但 ACE 编辑器初始化在 `frameReady()` 的清理回调中因空 frame document 报错，正文停在 “Loading”。
+
+上游 ACE 完全依赖嵌套 iframe，因此无论补齐原版模板、插件还是 esbuild 前端产物，都不能单独修复这个 runtime 能力问题。已向用户询问二选一：继续支持当前 Dopame OS，通过顶层 `contentEditable` 保留 Etherpad 的数据/changeset/修订 API 并复刻原版 UI；或先由 runtime 增加 iframe 文档支持再集成 ACE。用户回答前暂停依赖该选择的编辑器实现工作。
+
 ## 实施任务
 
 ### 1. API 与数据边界

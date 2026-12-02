@@ -23,6 +23,14 @@
 2. 时间滑块需要提供可用的历史版本回放。用户当前体验认为这项功能尚未完成。
 3. 当前核心验收通过不能替代原项目体验对照。后续应在原版和 Dopame 版本中完成相同操作，再整理差异清单。
 
+## Dopame iframe 能力验证
+
+2026-12-02 在当前 Dopame OS 虚拟机中直接打开 Etherpad `/p/etherpad-manual-qa`，原版 Pad 模板和工具栏能加载，ACE 正文停留在 “Loading”。控制台报错为 `TypeError: Cannot read properties of null (reading 'removeEventListener')`，堆栈来自上游 `ace.ts` 的 iframe `frameReady()` 清理回调。
+
+在同一 Dopame 页面动态创建 `<iframe src="about:blank">` 后，iframe 节点存在，但 `contentWindow` 和 `contentDocument` 均为空，不能访问 iframe 内的 contentEditable 文档。这是运行时 iframe 文档能力限制，当前上游 ACE 编辑器不能直接启动。
+
+继续适配前需确定编辑器路线：在当前 Dopame OS 中用顶层 `contentEditable` 复刻原版界面并继续使用 Etherpad 的数据、changeset 与修订 API，或先让 Dopame runtime 支持 iframe 文档再集成上游 ACE。已向用户询问此选择。
+
 ## 已确认的优化方向
 
 - 保留 Dopame 的配色与控件风格，对齐 Etherpad 原版的布局和操作。
