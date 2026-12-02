@@ -39,7 +39,10 @@ jobs:
             libvulkan1 mesa-vulkan-drivers fonts-noto-core
       - name: Install acdev
         run: |
-          curl -fsSL https://pkgs.dopame.ai/acdev/install.sh | sh -s -- --version "$ACDEV_VERSION" --no-modify-path
+          # The native 2.x installer expects a different runtime layout.
+          installer="$RUNNER_TEMP/acdev-install.sh"
+          curl -fsSL https://raw.githubusercontent.com/0x00-Community/acdev/07339cef2622505c2b5b919bdb6548901f17f6de/scripts/release/install.sh -o "$installer"
+          sh "$installer" --version "$ACDEV_VERSION" --no-modify-path
           echo "$HOME/.acdev/bin" >> "$GITHUB_PATH"
       - run: acdev --version
       - run: bun install --frozen-lockfile
