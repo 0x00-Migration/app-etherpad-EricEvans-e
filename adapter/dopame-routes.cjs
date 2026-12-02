@@ -34,8 +34,6 @@ module.exports = (app, settings) => {
   const {getPadRaw} = coreRequire('./node/utils/ExportEtherpad.ts')
   const {setPadRaw} = coreRequire('./node/utils/ImportEtherpad.ts')
   const {doExport} = coreRequire('./node/handler/ExportHandler.ts')
-  const {docxBufferToHtml} = coreRequire('./node/utils/ImportDocxNative.ts')
-  const {separateAdjacentHeadingBlocks} = coreRequire('./node/utils/ExportSanitizeHtml.ts')
   const hooks = coreRequire('./static/js/pluginfw/hooks')
   const {_analyzeLine} = coreRequire('./node/utils/ExportHelper.ts')
   const changeset = coreRequire('./static/js/Changeset.ts')
@@ -611,6 +609,8 @@ module.exports = (app, settings) => {
     let html
     if (isDocx) {
       if (!Buffer.isBuffer(req.body) || !req.body.length) throw new Error('Import file is missing or too large')
+      const {docxBufferToHtml} = coreRequire('./node/utils/ImportDocxNative.ts')
+      const {separateAdjacentHeadingBlocks} = coreRequire('./node/utils/ExportSanitizeHtml.ts')
       try {
         html = await docxBufferToHtml(req.body)
       } catch {
