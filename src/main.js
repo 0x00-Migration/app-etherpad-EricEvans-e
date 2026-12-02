@@ -38,6 +38,7 @@ const downloadButton = $('#download-export')
 const exportStatus = $('#export-status')
 const importFile = $('#import-file')
 const importFileButton = $('#import-file-button')
+const docxMimeType = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
 const settingsPanel = $('#settings-panel')
 const sharePanel = $('#share-panel')
 const usersPanel = $('#users-panel')
@@ -143,11 +144,12 @@ const authorMapper = (() => {
   return value
 })()
 const presenceSessionId = `window-${Date.now()}-${Math.random().toString(36).slice(2)}`
-async function request(path, options = {}) {
+async function request(path, {binary = false, ...options} = {}) {
   const response = await fetch(path, {headers: {'Content-Type': 'application/json', ...(options.headers || {})}, ...options})
   const type = response.headers.get('content-type') || ''
   if (!response.ok) throw new Error((type.includes('json') ? (await response.json()).error : await response.text()) || `HTTP ${response.status}`)
   if (response.status === 204) return null
+  if (binary) return response.arrayBuffer()
   return type.includes('json') ? response.json() : response.text()
 }
 
@@ -863,7 +865,7 @@ editor.addEventListener('input', (event) => {
   debounceSave()
 })
 editor.addEventListener('keydown', (event) => {
-  if (state.readOnlyId || state.composing || event.isComposing) return
+  if (editor.contentEditable === 'false' || state.composing || event.isComposing) return
   if (state.authorshipEdit) {
     if (event.key !== 'Tab') event.preventDefault()
     return
@@ -1251,7 +1253,7 @@ function changeEditorLists(range, command) {
 }
 
 function applyFormat(command) {
-  if (state.readOnlyId || state.authorshipEdit) return
+  if (editor.contentEditable === 'false' || state.authorshipEdit) return
   if (command === 'undo' || command === 'redo') {
     const undo = command === 'undo'
     restoreUndoState(undo ? state.undoStack : state.redoStack, undo ? state.redoStack : state.undoStack)
@@ -1620,6 +1622,8 @@ const exportFormats = {
   html: ['HTML 导出', '.html'],
   text: ['纯文本导出', '.txt'],
   etherpad: ['Etherpad 归档', '.etherpad'],
+  pdf: ['PDF 导出', '.pdf', true],
+  docx: ['DOCX 导出', '.docx', true],
 }
 
 async function showExport(format, revision = null) {
@@ -1629,14 +1633,18 @@ async function showExport(format, revision = null) {
   if (revision != null) query.set('revision', String(revision))
   if (state.readOnlyId) query.set('readOnlyId', state.readOnlyId)
   const padId = state.padId
-  const response = await request(padUrl(`/export/${format}?${query}`))
+  const [title, extension, binary] = exportFormats[format]
+  const response = await request(padUrl(`/export/${format}?${query}`), {binary})
   if (state.padId !== padId) return
-  const [title, extension] = exportFormats[format]
   state.export = {format, content: response, filename: `${state.readOnlyId || padId}${extension}`}
   uiLanguage.text(exportTitle, title)
-  exportPreview.textContent = format === 'etherpad' && response.length > 32_768 ? `${response.slice(0, 32_768)}…` : response
-  setHidden(exportPreview, false)
   exportStatus.textContent = ''
+  if (binary) {
+    uiLanguage.text(exportStatus, '文件已生成 · {0} KB', Math.ceil(response.byteLength / 1024))
+  } else {
+    exportPreview.textContent = format === 'etherpad' && response.length > 32_768 ? `${response.slice(0, 32_768)}…` : response
+  }
+  setHidden(exportPreview, !!binary)
   setHidden(downloadButton, false)
   setHidden(exportActions, true)
   setHidden(exportPanel, false)
@@ -1670,8 +1678,11 @@ importFile.addEventListener('click', async () => {
   const controller = state.updatesController
   try {
     const [handle] = await showOpenFilePicker({types: [{
-      description: uiLanguage.get('导入 HTML、纯文本或 Etherpad 归档'),
-      accept: {'text/html': ['.html', '.htm'], 'text/plain': ['.txt'], 'application/x-etherpad': ['.etherpad']},
+      description: uiLanguage.get('导入 HTML、纯文本、DOCX 或 Etherpad 归档'),
+      accept: {
+        'text/html': ['.html', '.htm'], 'text/plain': ['.txt'],
+        'application/x-etherpad': ['.etherpad'], [docxMimeType]: ['.docx'],
+      },
     }]})
     const file = await handle.getFile()
     if (controller === state.updatesController) selectImportFile(file)
@@ -1729,22 +1740,44 @@ importFileButton.addEventListener('click', async () => {
     archiveName.focus()
     return
   }
+  const controller = state.updatesController
+  importFileButton.disabled = true
+  importFile.disabled = true
+  editor.contentEditable = 'false'
   try {
-    if (file.size > 1_000_000) throw new Error(uiLanguage.get('文件超过 1 MB'))
-    const content = await file.text()
-    const format = /\.html?$/i.test(file.name) || file.type === 'text/html' ? 'html' : 'text'
-    const result = await request(padUrl('/import'), {method: 'POST', body: JSON.stringify({content, format, ...identity()})})
-    replaceEditor(authorAwareHtml(result))
-    state.baseRevision = result.revisionCount - 1
-    state.observedRevision = state.baseRevision
-    state.pendingRemote = null
-    state.dirty = false
-    updateRevisionSlider(result.revisionCount)
-    updateLineNumbers()
+    await finishSaving()
+    const isDocx = /\.docx$/i.test(file.name) || file.type === docxMimeType
+    let options
+    if (isDocx) {
+      const body = await file.arrayBuffer()
+      options = {headers: {'Content-Type': docxMimeType, 'X-Etherpad-Mapper': authorMapper}, body}
+    } else {
+      if (file.size > 1_000_000) throw new Error(uiLanguage.get('文件超过 1 MB'))
+      const content = await file.text()
+      const format = /\.html?$/i.test(file.name) || file.type === 'text/html' ? 'html' : 'text'
+      options = {body: JSON.stringify({content, format, ...identity()})}
+    }
+    if (controller !== state.updatesController) return
+    const result = await request(padUrl('/import'), {method: 'POST', ...options})
+    if (controller !== state.updatesController) return
+    const revision = result.revisionCount - 1
+    if (revision >= state.baseRevision) {
+      replaceEditor(authorAwareHtml(result))
+      state.baseRevision = revision
+      state.observedRevision = Math.max(state.observedRevision, revision)
+      state.pendingRemote = null
+      updateRevisionSlider(result.revisionCount)
+    }
     uiLanguage.text(exportStatus, '已导入 {0}', file.name)
     selectImportFile(null)
   } catch (error) {
-    uiLanguage.text(exportStatus, '导入失败：{0}', error.message)
+    if (controller === state.updatesController) uiLanguage.text(exportStatus, '导入失败：{0}', error.message)
+  } finally {
+    if (controller === state.updatesController) {
+      editor.contentEditable = 'true'
+      importFile.disabled = false
+      importFileButton.disabled = !selectedImportFile
+    }
   }
 })
 

@@ -104,6 +104,7 @@ test('creates, formats, replays and exports a pad', {timeout: 180000}, async ({a
   await window.getByRole('button', {name: /聊天/}).click()
   await expect(window.locator('#chat-panel')).toBeVisible()
   await expect(window.locator('#chat-panel')).toHaveCSS('animation-duration', '0.3s')
+  await expect(window.locator('#chat-panel')).toHaveCSS('transform', 'none')
   await window.locator('#chat-panel').evaluate((panel) => {
     panel.addEventListener('animationstart', (event) => {
       if (event.animationName === 'panel-exit') panel.setAttribute('data-test-close-animated', 'true')
@@ -191,6 +192,26 @@ test('creates, formats, replays and exports a pad', {timeout: 180000}, async ({a
     await window.locator('#close-export').click()
     if (label === '导出 HTML') await window.getByRole('button', {name: '导入/导出'}).click()
   }
+
+  const officeDocx = join(home, `${padId}.docx`)
+  await window.getByRole('button', {name: '导入/导出'}).click()
+  await window.getByRole('button', {name: '导出 DOCX'}).click()
+  await acde.chooseSaveFile(officeDocx)
+  await window.getByRole('button', {name: '下载文件'}).click()
+  await expect.poll(async () => (await readFile(officeDocx).catch(() => Buffer.alloc(0))).subarray(0, 4).toString('hex')).toBe('504b0304')
+  await window.getByRole('button', {name: '关闭导入导出'}).click()
+
+  await window.getByRole('button', {name: '打开历史版本'}).click()
+  await window.locator('#revision-slider').focus()
+  await window.keyboard.press('Home')
+  await window.keyboard.press('Right')
+  await expect(window.locator('#revision-preview')).toHaveText('First revision')
+  const officePdf = join(home, `${padId}-revision.pdf`)
+  await window.getByRole('button', {name: '导出此修订 PDF'}).click()
+  await acde.chooseSaveFile(officePdf)
+  await window.getByRole('button', {name: '下载文件'}).click()
+  await expect.poll(async () => (await readFile(officePdf, 'latin1').catch(() => '')).trimEnd()).toMatch(/^%PDF-[\s\S]+%%EOF$/)
+  await window.getByRole('button', {name: '返回实时 Pad'}).click()
 
   const collaboration = await editor.evaluate(async (editor, {padId, revisionCount}) => {
     const identity = {mapper: `e2e-collaborator-${padId}`, name: 'E2E collaborator'}
@@ -626,4 +647,11 @@ test('creates, formats, replays and exports a pad', {timeout: 180000}, async ({a
   await expect(window.locator('#chat-messages')).toContainText('Archive conversation')
   await window.getByRole('button', {name: '打开历史版本'}).click()
   await expect(window.locator('#timeslider-markers button')).toHaveCount(1)
+  await window.getByRole('button', {name: '返回实时 Pad'}).click()
+  await window.getByRole('button', {name: '导入/导出'}).click()
+  await acde.chooseFiles([officeDocx])
+  await window.getByRole('button', {name: '选择导入文件'}).click()
+  await window.getByRole('button', {name: '导入文件', exact: true}).click()
+  await expect(editor.locator('ul > li strong')).toContainText('First revision retry')
+  await expect(window.locator('#export-status')).toContainText(`${padId}.docx`)
 })

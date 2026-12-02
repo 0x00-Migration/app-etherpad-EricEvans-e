@@ -5,6 +5,7 @@ const path = require('node:path')
 const fs = require('node:fs')
 const makePatch = require('./changeset.cjs')
 const createPadUpdateSignal = require('./pad-update-signal.cjs')
+const docxMimeType = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
 
 
 const validPadId = (value) => typeof value === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(value)
@@ -32,6 +33,10 @@ module.exports = (app, settings) => {
   const exportTxt = coreRequire('./node/utils/ExportTxt.ts')
   const {getPadRaw} = coreRequire('./node/utils/ExportEtherpad.ts')
   const {setPadRaw} = coreRequire('./node/utils/ImportEtherpad.ts')
+  const {doExport} = coreRequire('./node/handler/ExportHandler.ts')
+  const {docxBufferToHtml} = coreRequire('./node/utils/ImportDocxNative.ts')
+  const {separateAdjacentHeadingBlocks} = coreRequire('./node/utils/ExportSanitizeHtml.ts')
+  const hooks = coreRequire('./static/js/pluginfw/hooks')
   const {_analyzeLine} = coreRequire('./node/utils/ExportHelper.ts')
   const changeset = coreRequire('./static/js/Changeset.ts')
   const {Builder} = coreRequire('./static/js/Builder.ts')
@@ -174,6 +179,10 @@ module.exports = (app, settings) => {
   app.use(express.json({limit: '2mb'}))
   app.use('/dopame/api/pads/:padId/archive', express.text({
     type: 'application/x-etherpad',
+    limit: serverSettings.importMaxFileSize,
+  }))
+  app.use('/dopame/api/pads/:padId/import', express.raw({
+    type: docxMimeType,
     limit: serverSettings.importMaxFileSize,
   }))
   const uiRoot = process.env.DOPAME_APP_WEB
@@ -592,20 +601,36 @@ module.exports = (app, settings) => {
   })
 
   route(app, 'post', '/dopame/api/pads/:padId/import', async (req, res) => {
-    if (!validPadId(req.params.padId)) throw new Error('Invalid Pad name')
-    await rejectReadOnly(req.params.padId, req.body)
-    const {content, format} = req.body || {}
-    if (typeof content !== 'string' || content.length > 1_000_000) throw new Error('Import file is missing or too large')
-    if (!['html', 'text'].includes(format)) throw new Error('Import format must be html or text')
-    const html = format === 'html'
-      ? content
-      : content.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replace(/\r\n?|\n/g, '<br>')
-    const authorId = await authorFor(req.body)
-    const result = await writePad(req.params.padId, async () => {
-      await api.setHTML(req.params.padId, html, authorId)
-      return snapshot(req.params.padId)
+    const {padId} = req.params
+    if (!validPadId(padId)) throw new Error('Invalid Pad name')
+    const isDocx = req.is(docxMimeType)
+    const identity = isDocx
+      ? {mapper: req.get('X-Etherpad-Mapper'), readOnlyId: req.get('X-Etherpad-Read-Only')}
+      : req.body
+    await rejectReadOnly(padId, identity)
+    let html
+    if (isDocx) {
+      if (!Buffer.isBuffer(req.body) || !req.body.length) throw new Error('Import file is missing or too large')
+      try {
+        html = await docxBufferToHtml(req.body)
+      } catch {
+        throw new Error('Could not read the DOCX file')
+      }
+      if (!hooks.callAll('ccRegisterBlockElements').includes('h1')) html = separateAdjacentHeadingBlocks(html)
+    } else {
+      const {content, format} = req.body || {}
+      if (typeof content !== 'string' || content.length > 1_000_000) throw new Error('Import file is missing or too large')
+      if (format === 'html') html = content
+      else if (format === 'text') {
+        html = content.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replace(/\r\n?|\n/g, '<br>')
+      } else throw new Error('Import format must be HTML, plain text or DOCX')
+    }
+    const authorId = await authorFor(identity, isDocx ? '' : 'Dopame User')
+    const result = await writePad(padId, async () => {
+      await api.setHTML(padId, html, authorId)
+      return snapshot(padId)
     })
-    padUpdates.notify(req.params.padId)
+    padUpdates.notify(padId)
     res.json(result)
   })
 
@@ -671,6 +696,13 @@ module.exports = (app, settings) => {
     const {padId, format} = req.params
     if (!validPadId(padId)) throw new Error('Invalid pad name')
     if (!await pads.doesPadExist(padId)) throw new Error('Pad does not exist')
+    const readOnlyId = req.query.readOnlyId
+    if (readOnlyId !== undefined &&
+      (typeof readOnlyId !== 'string' || !readOnlyManager.isReadOnlyId(readOnlyId) ||
+        (await resolvePadContext(readOnlyId)).padId !== padId)) {
+      throw new Error('Invalid read-only link')
+    }
+    const name = readOnlyId || padId
     const requestedRevision = req.query.revision
     let revision
     if (requestedRevision !== undefined) {
@@ -680,24 +712,17 @@ module.exports = (app, settings) => {
       if (!Number.isSafeInteger(revision) || revision > pad.getHeadRevisionNumber()) throw new Error('Revision does not exist')
     }
     if (format === 'html') {
-      const html = await exportHtml.getPadHTMLDocument(padId, revision)
-      res.type('html').set('Content-Disposition', `attachment; filename="${padId}.html"`).send(html)
+      const html = await exportHtml.getPadHTMLDocument(padId, revision, readOnlyId)
+      res.type('html').set('Content-Disposition', `attachment; filename="${name}.html"`).send(html)
       return
     }
     if (format === 'text') {
       const text = await exportTxt.getPadTXTDocument(padId, revision)
-      res.type('text/plain').set('Content-Disposition', `attachment; filename="${padId}.txt"`).send(text)
+      res.type('text/plain').set('Content-Disposition', `attachment; filename="${name}.txt"`).send(text)
       return
     }
     if (format === 'etherpad') {
-      const readOnlyId = req.query.readOnlyId
-      if (readOnlyId !== undefined &&
-        (typeof readOnlyId !== 'string' || !readOnlyManager.isReadOnlyId(readOnlyId) ||
-          (await resolvePadContext(readOnlyId)).padId !== padId)) {
-        throw new Error('Invalid read-only link')
-      }
       const archive = await writePad(padId, async () => {
-        const name = readOnlyId || padId
         const records = await getPadRaw(padId, readOnlyId, revision)
         const root = records[`pad:${name}`]
         // The raw exporter enumerates revision authors. Include chat-only authors for imports on another device.
@@ -718,9 +743,13 @@ module.exports = (app, settings) => {
         }
         return JSON.stringify(records)
       })
-      res.type('application/x-etherpad').set('Content-Disposition', `attachment; filename="${readOnlyId || padId}.etherpad"`).send(archive)
+      res.type('application/x-etherpad').set('Content-Disposition', `attachment; filename="${name}.etherpad"`).send(archive)
       return
     }
-    throw new Error('Export format must be html, text or etherpad')
+    if (format === 'pdf' || format === 'docx') {
+      await doExport({params: {rev: revision}}, res, padId, readOnlyId, format)
+      return
+    }
+    throw new Error('Unsupported export format')
   })
 }
