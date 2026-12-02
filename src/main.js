@@ -1634,8 +1634,28 @@ async function showExport(format, revision = null) {
   if (state.readOnlyId) query.set('readOnlyId', state.readOnlyId)
   const padId = state.padId
   const [title, extension, binary] = exportFormats[format]
-  const response = await request(padUrl(`/export/${format}?${query}`), {binary})
-  if (state.padId !== padId) return
+  let pending
+  if (binary) {
+    pending = {format}
+    state.export = pending
+    uiLanguage.text(exportTitle, title)
+    uiLanguage.text(exportStatus, '正在生成文件…')
+    setHidden(exportPreview, true)
+    setHidden(exportActions, true)
+    setHidden(downloadButton, true)
+    setHidden(exportPanel, false)
+  }
+  let response
+  try {
+    response = await request(padUrl(`/export/${format}?${query}`), {binary})
+  } catch (error) {
+    if (!pending) throw error
+    if (state.export === pending && !exportPanel.hidden) {
+      uiLanguage.text(exportStatus, '导出失败：{0}', error.message)
+    }
+    return
+  }
+  if (state.padId !== padId || (pending && (state.export !== pending || exportPanel.hidden))) return
   state.export = {format, content: response, filename: `${state.readOnlyId || padId}${extension}`}
   uiLanguage.text(exportTitle, title)
   exportStatus.textContent = ''
@@ -1654,7 +1674,7 @@ for (const format of Object.keys(exportFormats)) {
   $(`#timeslider-export-${format}`).addEventListener('click', () => showExport(format, Number(revisionSlider.value)).catch(showPadError))
 }
 downloadButton.addEventListener('click', async () => {
-  if (!state.export) return
+  if (!state.export?.filename) return
   const {content, filename} = state.export
   try {
     const file = await showSaveFilePicker({suggestedName: filename})

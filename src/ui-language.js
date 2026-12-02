@@ -52,6 +52,7 @@ const uiLanguage = (() => {
     '导出此修订 DOCX': 'Export this revision as DOCX',
     'PDF 导出': 'PDF export',
     'DOCX 导出': 'DOCX export',
+    '正在生成文件…': 'Preparing file…',
     '文件已生成 · {0} KB': 'File ready · {0} KB',
     '导出 Etherpad 归档': 'Export Etherpad archive',
     '导出此修订 Etherpad 归档': 'Export this revision as an Etherpad archive',
