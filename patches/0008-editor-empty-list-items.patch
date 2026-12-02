@@ -1,0 +1,19 @@
+--- a/src/node/utils/ExportHtml.ts
++++ b/src/node/utils/ExportHtml.ts
+@@ -46,4 +46,6 @@ const getPadHTML = async (pad: PadType, revNum: string) => {
+-const getHTMLFromAtext = async (pad:PadType, atext: AText, authorColors?: string[]) => {
++const getHTMLFromAtext = async (
++    pad: PadType, atext: AText, authorColors?: string[], preserveEmptyListItems = false,
++) => {
+   const apool = pad.apool();
+   const textLines = atext.text.slice(0, -1).split('\n');
+   const attribLines = splitAttributionLines(atext.attribs, atext.text);
+@@ -329,7 +331,7 @@ const getHTMLFromAtext = async (pad:PadType, atext: AText, authorColors?: string[])
+     // If we are inside a list
+     if (line.listLevel) {
+       context = {
+         line,
+-        lineContent,
++        lineContent: lineContent || (preserveEmptyListItems ? '<br>' : ''),
+         apool,
+         attribLine: attribLines[i],

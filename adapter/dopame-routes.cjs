@@ -90,7 +90,7 @@ module.exports = (app, settings) => {
       ? pad.atext
       : await pad.getInternalRevisionAText(Number(revision))
     const colors = await pad.getAllAuthorColors()
-    return exportHtml.getHTMLFromAtext(pad, atext, colors)
+    return exportHtml.getHTMLFromAtext(pad, atext, colors, true)
   }
 
   async function readUpdateState(padId) {
@@ -585,7 +585,7 @@ module.exports = (app, settings) => {
     ])
     const {author: authorId, timestamp} = record?.meta || {}
     const author = authorId ? await authors.getAuthor(authorId) : null
-    const html = bodyFragment(await exportHtml.getHTMLFromAtext(pad, atext, colors))
+    const html = bodyFragment(await exportHtml.getHTMLFromAtext(pad, atext, colors, true))
     res.json({
       revision,
       timestamp: timestamp ?? null,

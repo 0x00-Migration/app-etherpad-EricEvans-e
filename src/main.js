@@ -912,9 +912,19 @@ function selectRange(range) {
   editorSelection = range.cloneRange()
 }
 
+function placeCaretAtRowStart(row) {
+  const range = document.createRange()
+  if (row.item || row.block) range.selectNodeContents(row.item || row.block)
+  else if (row.nodes.length) range.setStartBefore(row.nodes[0])
+  else range.selectNodeContents(editor)
+  range.collapse(true)
+  selectRange(range)
+}
+
 function replaceEditor(html) {
   const selection = getSelection()
   let offsets
+  let rowStart = -1
   if (document.activeElement === editor && selection.rangeCount > 0) {
     const selected = selection.getRangeAt(0)
     if (editor.contains(selected.startContainer) && editor.contains(selected.endContainer)) {
@@ -926,12 +936,36 @@ function replaceEditor(html) {
       beforeEnd.setEnd(selected.endContainer, selected.endOffset)
       const breaks = [...editor.getElementsByTagName('br')]
       const editorOffset = (range) => range.toString().length + breaks.filter((node) => range.intersectsNode(node)).length
-      offsets = {start: editorOffset(beforeStart), end: editorOffset(beforeEnd)}
+      offsets = {start: editorOffset(beforeStart), end: editorOffset(beforeEnd), textStart: beforeStart.toString().length}
+      if (selected.collapsed) {
+        const rows = editorRows()
+        const [row] = selectedEditorRows(rows, selected)
+        const block = row?.item || row?.block
+        if (block?.contains(selected.startContainer)) {
+          const prefix = document.createRange()
+          prefix.selectNodeContents(block)
+          prefix.setEnd(selected.startContainer, selected.startOffset)
+          if (prefix.toString().length === 0) rowStart = rows.indexOf(row)
+        }
+      }
     }
   }
   editor.innerHTML = html
   updateLineNumbers()
   if (!offsets) return
+  if (rowStart >= 0) {
+    const rows = editorRows()
+    const row = rows[rowStart]
+    if (row) {
+      const prefix = rows.slice(0, rowStart).reduce((length, {nodes}) => {
+        return length + nodes.reduce((count, node) => count + node.textContent.length, 0)
+      }, 0)
+      if (offsets.textStart === prefix) {
+        placeCaretAtRowStart(row)
+        return
+      }
+    }
+  }
   selectTextOffsets(offsets.start, offsets.end, {includeBreaks: true})
 }
 
@@ -1008,6 +1042,14 @@ function insertEditorBreak(soft) {
   const container = range.startContainer
   const item = (container.nodeType === Node.ELEMENT_NODE ? container : container.parentElement)?.closest('li')
   if (item && !soft) {
+    const row = editorRows().find((line) => line.item === item)
+    if (row && row.kind !== 'indent' && row.nodes.every((node) => !node.textContent)) {
+      changeEditorLists(range, 'outdent')
+      saveUndoState(before)
+      updateLineNumbers()
+      debounceSave()
+      return
+    }
     const remaining = document.createRange()
     remaining.selectNodeContents(item)
     remaining.setStart(container, range.startOffset)
@@ -1169,14 +1211,18 @@ function changeEditorLists(range, command) {
   const selectionStart = before.toString().length
   const selectionEnd = selectionStart + range.toString().length
   const output = document.createDocumentFragment()
+  const emptyCaretRow = range.collapsed && selected[0].nodes.every((node) => !node.textContent) ? selected[0] : null
+  let emptyCaretTarget
   let list
-  for (const {nodes, block, item, kind, level} of rows) {
+  for (const entry of rows) {
+    const {nodes, block, item, kind, level} = entry
     if (!kind && block) {
       output.append(block)
       list = null
       continue
     }
     const row = document.createElement(kind ? 'li' : 'div')
+    if (entry === emptyCaretRow) emptyCaretTarget = row
     const lineNodes = [...nodes]
     if (!block && !item && lineNodes[lineNodes.length - 1]?.nodeName === 'BR') lineNodes.pop()
     row.append(...lineNodes)
@@ -1196,7 +1242,11 @@ function changeEditorLists(range, command) {
     list.append(row)
   }
   editor.replaceChildren(output)
-  selectTextOffsets(selectionStart, selectionEnd)
+  if (emptyCaretTarget) {
+    placeCaretAtRowStart({block: emptyCaretTarget})
+  } else {
+    selectTextOffsets(selectionStart, selectionEnd)
+  }
 }
 
 function applyFormat(command) {
@@ -1608,7 +1658,7 @@ importFileButton.addEventListener('click', async () => {
     const content = await file.text()
     const format = /\.html?$/i.test(file.name) || file.type === 'text/html' ? 'html' : 'text'
     const result = await request(padUrl('/import'), {method: 'POST', body: JSON.stringify({content, format, ...identity()})})
-    editor.innerHTML = result.html
+    replaceEditor(authorAwareHtml(result))
     state.baseRevision = result.revisionCount - 1
     state.observedRevision = state.baseRevision
     state.pendingRemote = null

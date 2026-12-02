@@ -475,7 +475,29 @@ test('creates, formats, replays and exports a pad', {timeout: 180000}, async ({a
   await expect(editor.locator('.author-mark')).toHaveCount(0)
   await expect(editor.locator('ul li')).toHaveCount(2)
 
-  const remoteExcerpt = 'Remote presence excerpt'
+  await editor.locator('ul li').last().evaluate((item) => {
+    item.closest<HTMLElement>('#editor')!.focus()
+    const range = document.createRange()
+    range.selectNodeContents(item)
+    range.collapse(false)
+    getSelection()!.removeAllRanges()
+    getSelection()!.addRange(range)
+  })
+  await window.keyboard.press('Enter')
+  await expect(window.locator('#sync-status')).toHaveAttribute('data-state', 'ready')
+  await expect(editor.locator('ul li')).toHaveCount(3)
+  assert.equal(await editor.evaluate(() => {
+    const anchor = getSelection()?.anchorNode
+    return (anchor instanceof Element ? anchor : anchor?.parentElement)?.closest('li')?.textContent
+  }), '')
+  await window.keyboard.press('Enter')
+  await expect(window.locator('#sync-status')).toHaveAttribute('data-state', 'ready')
+  await expect(editor.locator('ul li')).toHaveCount(2)
+  await window.keyboard.type('After the list')
+  await expect(window.locator('#sync-status')).toHaveAttribute('data-state', 'ready')
+  assert.ok(await editor.evaluate((area) => [...area.childNodes].some((node) => node.nodeName !== 'UL' && node.textContent?.includes('After the list'))))
+
+  const remoteExcerpt = 'Remote presence excerpt!'
   const remainingParticipant = await editor.evaluate(async (_editor, {id, excerpt}) => {
     const mapper = `test-presence-${id}`
     const path = `/dopame/api/pads/${id}`
