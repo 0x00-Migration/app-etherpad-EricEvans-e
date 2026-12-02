@@ -75,6 +75,7 @@
           <div class="timeslider-export-actions">
             <button id="timeslider-export-html" type="button" aria-label="导出此修订 HTML">导出 HTML</button>
             <button id="timeslider-export-text" type="button" aria-label="导出此修订纯文本">导出纯文本</button>
+            <button id="timeslider-open-settings" type="button" aria-controls="timeslider-settings" aria-expanded="false">历史回放设置</button>
             <button id="timeslider-return-live" class="primary" type="button">返回实时 Pad</button>
           </div>
         </div>
@@ -88,14 +89,24 @@
           </div>
           <span id="revision-label" class="timeslider-timer" aria-live="polite">暂无历史版本</span>
           <label class="timeslider-option"><input id="timeslider-show-authors" type="checkbox" checked>作者颜色</label>
-          <label class="timeslider-speed-label" for="timeslider-speed">播放速度
-            <select id="timeslider-speed"><option value="100">原始速度</option><option value="realtime">实时</option><option value="200">200 毫秒</option><option value="500">500 毫秒</option><option value="1000">1000 毫秒</option></select>
-          </label>
         </div>
         <main class="editor-layout timeslider-editor-layout">
           <ol id="timeslider-line-numbers" class="line-numbers" aria-label="行号" aria-hidden="true"><li>1</li></ol>
           <div id="revision-preview" class="document-editor revision-preview" aria-label="历史修订内容" aria-live="polite"></div>
         </main>
+      </section>
+
+      <section id="timeslider-settings" class="subpanel floating-panel is-hidden" aria-labelledby="timeslider-settings-title">
+        <div class="subpanel-heading">
+          <h2 id="timeslider-settings-title">历史回放设置</h2>
+          <button id="timeslider-close-settings" class="quiet" type="button" aria-label="关闭历史回放设置">关闭</button>
+        </div>
+        <label class="setting-row"><input id="timeslider-follow" type="checkbox" checked>跟随内容变化</label>
+        <label class="setting-row"><input id="timeslider-line-numbers-toggle" type="checkbox" checked>行号</label>
+        <label class="setting-field" for="timeslider-font">字体<select id="timeslider-font"></select></label>
+        <label class="setting-field" for="timeslider-speed">播放速度
+          <select id="timeslider-speed"><option value="100">原始速度</option><option value="realtime">实时</option><option value="200">200 毫秒</option><option value="500">500 毫秒</option><option value="1000">1000 毫秒</option></select>
+        </label>
       </section>
 
       <section id="export-panel" class="subpanel floating-panel is-hidden">

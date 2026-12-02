@@ -124,6 +124,12 @@ async function prepare() {
   })) {
     await fs.copyFile(path.resolve(projectRoot, source), path.join(ui, file))
   }
+  const fonts = path.join(ui, 'fonts')
+  await fs.mkdir(fonts, {recursive: true})
+  const upstreamFonts = path.join(upstream, 'src', 'static', 'font')
+  for (const font of await fs.readdir(upstreamFonts)) {
+    if (/\.(?:otf|ttf|woff2?)$/i.test(font)) await fs.copyFile(path.join(upstreamFonts, font), path.join(fonts, font))
+  }
   const [html, sourceCss, languageScript, appScript] = await Promise.all([
     fs.readFile(path.join(projectRoot, 'index.html'), 'utf8'),
     fs.readFile(path.join(projectRoot, 'src', 'main.css'), 'utf8'),

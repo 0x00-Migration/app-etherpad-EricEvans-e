@@ -259,6 +259,12 @@ async function serveEmbeddedEtherpad() {
   ]) {
     pages.set(url, [await fs.readFile(path.join(assets, file)), `${type}; charset=utf-8`])
   }
+  const fontTypes = {'.ttf': 'font/ttf', '.otf': 'font/otf', '.woff': 'font/woff', '.woff2': 'font/woff2'}
+  const fonts = path.join(assets, 'fonts')
+  for (const file of await fs.readdir(fonts)) {
+    const type = fontTypes[path.extname(file)]
+    if (type) pages.set(`/editor-fonts/${file}`, [await fs.readFile(path.join(fonts, file)), type])
+  }
   let etherpad
   const gateway = createServer((req, res) => {
     const url = new URL(req.url, 'http://acde.local').pathname

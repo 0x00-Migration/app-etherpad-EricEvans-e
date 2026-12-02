@@ -40,6 +40,17 @@ body { margin: 0; min-width: 320px; min-height: 100vh; }
 .buttonicon-strikethrough:before { content: "\e848"; }
 .buttonicon-indent:before { content: "\e849"; }
 .buttonicon-outdent:before { content: "\e84a"; }
+@font-face { font-family: Quicksand; src: url("/editor-fonts/Quicksand-Medium.ttf") format("truetype"); }
+@font-face { font-family: Quicksand; src: url("/editor-fonts/Quicksand-Bold.ttf") format("truetype"); font-weight: bold; }
+@font-face { font-family: Roboto; src: url("/editor-fonts/Roboto-Regular.ttf") format("truetype"); }
+@font-face { font-family: Roboto; src: url("/editor-fonts/Roboto-Bold.ttf") format("truetype"); font-weight: bold; }
+@font-face { font-family: Alegreya; src: url("/editor-fonts/Aleygreya-Medium.woff2") format("woff2"); }
+@font-face { font-family: Alegreya; src: url("/editor-fonts/Aleygreya-ExtraBold.woff2") format("woff2"); font-weight: bold; }
+@font-face { font-family: Montserrat; src: url("/editor-fonts/Montserrat-Light.otf") format("opentype"); }
+@font-face { font-family: Montserrat; src: url("/editor-fonts/Montserrat-Regular.otf") format("opentype"); font-weight: bold; }
+@font-face { font-family: OpenDyslexic; src: url("/editor-fonts/opendyslexic.otf") format("opentype"); }
+@font-face { font-family: RobotoMono; src: url("/editor-fonts/RobotoMono-Regular.ttf") format("truetype"); }
+@font-face { font-family: RobotoMono; src: url("/editor-fonts/RobotoMono-Bold.ttf") format("truetype"); font-weight: bold; }
 body.dark-mode { --ink: #e4eaf1; --muted: #a9b4c1; --line: #3f4955; --surface: #222a34; background: #171c22; color: var(--ink); }
 body.dark-mode .editor-panel,body.dark-mode .editor-layout { background: #171c22; }
 body.dark-mode .toolbar,body.dark-mode .pad-heading,body.dark-mode .document-editor,body.dark-mode .floating-panel,body.dark-mode .chat-panel { background: #222a34; color: var(--ink); }
@@ -177,7 +188,8 @@ button.danger:hover { background: #bc1e2e; }
 .quiet { background: transparent; border: 0; }
 .history-panel { margin: 12px 5.5%; }
 #revision-slider { width: 100%; accent-color: var(--accent-deep); }
-.timeslider-page { display:flex; min-height:0; flex:1; flex-direction:column; background:#f1f2f4; }
+.timeslider-page { display:flex; height:100vh; min-height:0; flex-direction:column; background:#f1f2f4; }
+.timeslider-heading,.timeslider-controls { position: relative; z-index: 1; flex-shrink: 0; }
 .timeslider-heading { display:flex; align-items:center; justify-content:space-between; gap:18px; padding:14px 4.5%; background:#fff8df; border-bottom:1px solid #e9dcac; }
 .timeslider-heading h1 { margin:0; font-size:21px; }
 .timeslider-authors { min-height:1em; margin:2px 0 0; color:var(--muted); font-size:13px; }
@@ -189,10 +201,13 @@ button.danger:hover { background: #bc1e2e; }
 .timeslider-markers { position:absolute; z-index:2; inset:0 8px; pointer-events:none; }
 .saved-revision-marker { position:absolute; top:11px; width:10px; height:10px; min-height:0; min-width:0; padding:0; border:0; border-radius:50%; background:#d89c2b; transform:translateX(-50%); pointer-events:auto; }
 .timeslider-timer { min-width:108px; color:var(--muted); font-size:12px; }
-.timeslider-option,.timeslider-speed-label { display:flex; align-items:center; gap:6px; margin:0 !important; color:var(--muted); font-size:12px; white-space:nowrap; }
-.timeslider-speed-label select { max-width:128px; height:34px; border:1px solid var(--line); border-radius:6px; background:#f3f4f6; }
-.timeslider-editor-layout { min-height:0; padding-top:16px; }
-.timeslider-editor-layout .revision-preview { min-height:0; max-height:none; flex:1; border-radius:10px 10px 0 0; background:#fff; }
+.timeslider-option { display:flex; align-items:center; gap:6px; margin:0; color:var(--muted); font-size:12px; white-space:nowrap; }
+.timeslider-option input { appearance: none; display: grid; place-items: center; width: 16px; height: 16px; margin: 0; border: 1px solid #9aa4b0; border-radius: 4px; background: var(--surface); }
+.timeslider-option input.is-checked { border-color: var(--accent-deep); background: var(--accent-deep); }
+.timeslider-option input.is-checked::before { content: ""; width: 7px; height: 4px; border: solid white; border-width: 0 0 2px 2px; transform: translateY(-1px) rotate(-45deg); }
+#timeslider-settings { width: min(360px, calc(100vw - 36px)); }
+.timeslider-editor-layout { position: relative; min-height:0; align-items: flex-start; padding-top:16px; }
+.timeslider-editor-layout .revision-preview { min-height:100%; flex:1; border-radius:10px 10px 0 0; background:#fff; }
 .muted { color: var(--muted); }
 .floating-panel { position: fixed; z-index: 20; top: calc(var(--toolbar-height) + 14px); right: 18px; width: min(760px, calc(100vw - 36px)); max-height: calc(100vh - var(--toolbar-height) - 28px); overflow: auto; padding: 22px 24px; box-shadow: 0 18px 54px #15223530; }
 .floating-panel, .chat-panel {
@@ -210,7 +225,7 @@ button.danger:hover { background: #bc1e2e; }
 .export-preview { max-height: 280px; padding: 13px; overflow: auto; border-radius: 8px; background: #f4f6f8; white-space: pre-wrap; overflow-wrap: anywhere; }
 .settings-columns { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 42px; }
 .settings-columns h3,.settings-about h3 { margin: 8px 0 15px; color: #818b99; font-size: 18px; }
-.setting-row { display: flex; min-height: 40px; align-items: center; gap: 12px; margin: 0; color: #4b586a; font-weight: 400; }
+.subpanel .setting-row { display: flex; min-height: 40px; align-items: center; gap: 12px; margin: 0; color: #4b586a; font-weight: 400; }
 .setting-row input { width: 17px; height: 17px; accent-color: var(--accent-deep); }
 .settings-panel { width:min(960px,calc(100vw - 36px)); }
 .settings-columns h3 { font-size:20px; }
@@ -270,11 +285,11 @@ button.danger:hover { background: #bc1e2e; }
   .document-editor { padding-inline: 16px; }
   .settings-columns { grid-template-columns: 1fr; gap: 18px; }
 }
-@media (max-width: 1100px) {
+@media (max-width: 800px) {
+  .timeslider-heading,.timeslider-export-actions { flex-wrap: wrap; }
   .timeslider-controls { flex-wrap:wrap; }
   .timeslider-track-wrap { order:2; flex-basis:100%; }
   .timeslider-timer { margin-left:auto; }
-  .timeslider-speed-label { order:3; }
 }
 html.reduce-motion { scroll-behavior: auto !important; }
 html.reduce-motion .floating-panel,

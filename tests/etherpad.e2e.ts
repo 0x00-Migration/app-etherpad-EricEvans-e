@@ -19,35 +19,34 @@ test('creates, formats, replays and exports a pad', {timeout: 180000}, async ({a
   })
   assert.equal(iconFont.status, 200)
   assert.ok(iconFont.size > 0)
-  await window.addInitScript(`(() => {
-    const innerText = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'innerText')
+  await window.locator('body').evaluate(() => {
+    const innerText = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'innerText')!
     Object.defineProperty(HTMLElement.prototype, 'innerText', {
       ...innerText,
       get() {
         if (this.id === 'editor' || this.id === 'revision-preview') {
           throw new Error('Etherpad line numbers must not require layout')
         }
-        return innerText.get.call(this)
+        return innerText.get!.call(this)
       },
     })
     const originalFetch = window.fetch.bind(window)
-    window.etherpadHistoryActiveRequests = 0
-    window.etherpadHistoryMaxActiveRequests = 0
+    const counters = window as Window & {etherpadHistoryActiveRequests: number, etherpadHistoryMaxActiveRequests: number}
+    counters.etherpadHistoryActiveRequests = 0
+    counters.etherpadHistoryMaxActiveRequests = 0
     window.fetch = async (...args) => {
       const url = new URL(args[0].toString(), location.href)
-      if (!/\\/dopame\\/api\\/pads\\/[^/]+\\/revisions\\/\\d+$/.test(url.pathname)) return originalFetch(...args)
-      window.etherpadHistoryActiveRequests++
-      window.etherpadHistoryMaxActiveRequests = Math.max(
-        window.etherpadHistoryMaxActiveRequests,
-        window.etherpadHistoryActiveRequests,
+      if (!/\/dopame\/api\/pads\/[^/]+\/revisions\/\d+$/.test(url.pathname)) return originalFetch(...args)
+      counters.etherpadHistoryActiveRequests++
+      counters.etherpadHistoryMaxActiveRequests = Math.max(
+        counters.etherpadHistoryMaxActiveRequests,
+        counters.etherpadHistoryActiveRequests,
       )
       await new Promise((resolve) => setTimeout(resolve, 350))
       try { return await originalFetch(...args) }
-      finally { window.etherpadHistoryActiveRequests-- }
+      finally { counters.etherpadHistoryActiveRequests-- }
     }
-  })()`)
-  await window.reload()
-  await expect(window.getByRole('button', {name: '新建 Pad'})).toBeEnabled({timeout: 90000})
+  })
   await window.getByLabel('Pad 名称').fill(padId)
   await window.getByRole('button', {name: '新建 Pad'}).click()
   await expect(window.getByRole('heading', {name: padId})).toBeVisible()
@@ -129,7 +128,20 @@ test('creates, formats, replays and exports a pad', {timeout: 180000}, async ({a
   await expect(window.locator('#revision-preview')).not.toContainText('First revision')
   await expect.poll(async () => window.locator('body').evaluate((body) => (body.ownerDocument.defaultView as Window & {etherpadHistoryActiveRequests: number}).etherpadHistoryActiveRequests)).toBe(0)
   await expect(window.locator('#timeslider-play')).toBeVisible()
+  await window.getByRole('button', {name: '历史回放设置'}).click()
+  await window.locator('#timeslider-line-numbers-toggle').uncheck()
+  await expect(window.locator('#timeslider-line-numbers')).toBeHidden()
+  await window.locator('#timeslider-line-numbers-toggle').check()
+  await expect(window.locator('#timeslider-line-numbers')).toBeVisible()
+  await window.locator('#timeslider-font').selectOption('RobotoMono')
+  await expect(window.locator('#revision-preview')).toHaveCSS('font-family', 'RobotoMono')
+  const fontSize = await window.locator('#revision-preview').evaluate(async () => {
+    const response = await fetch('/editor-fonts/RobotoMono-Regular.ttf')
+    return response.ok ? (await response.arrayBuffer()).byteLength : 0
+  })
+  assert.ok(fontSize > 0)
   await window.locator('#timeslider-speed').selectOption('1000')
+  await window.getByRole('button', {name: '关闭历史回放设置'}).click()
   await window.getByRole('button', {name: '播放修订'}).click()
   await expect(window.getByRole('button', {name: '暂停修订播放'})).toBeVisible()
   const lastRevision = Number(await slider.evaluate((control) => (control as HTMLInputElement).max))
@@ -433,6 +445,12 @@ test('creates, formats, replays and exports a pad', {timeout: 180000}, async ({a
   await expect(window.locator('#import-actions')).toBeHidden()
   await expect(window.locator('#import-file')).toHaveAttribute('disabled', '')
   await expect(window.getByRole('button', {name: '导出 HTML'})).toBeVisible()
+  await window.getByRole('button', {name: '打开历史版本'}).click()
+  await expect(window.locator('#revision-preview')).toContainText(remoteExcerpt)
+  assert.ok(await editor.evaluate(() => new URLSearchParams(location.hash.slice(1)).has('readonly')))
+  await window.getByRole('button', {name: '返回实时 Pad'}).click()
+  await expect(editor).toHaveAttribute('contenteditable', 'false')
+  assert.ok(await editor.evaluate(() => location.pathname.startsWith('/read-only/')))
   await window.getByRole('button', {name: '返回首页'}).click()
   await window.getByLabel('Pad 名称').fill(editableLink)
   await window.getByRole('button', {name: '打开分享链接'}).click()

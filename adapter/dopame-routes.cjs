@@ -187,6 +187,7 @@ module.exports = (app, settings) => {
   app.get('/app.css', (_req, res) => res.type('text/css').send(appStyle))
   app.get('/etherpad-icons.woff2', (_req, res) => res.type('font/woff2').send(etherpadIconsWoff2))
   app.get('/etherpad-icons.woff', (_req, res) => res.type('font/woff').send(etherpadIconsWoff))
+  app.use('/editor-fonts', express.static(path.join(uiRoot, 'fonts')))
 
   route(app, 'post', '/dopame/api/pads', async (req, res) => {
     const padId = req.body?.padId

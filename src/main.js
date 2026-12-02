@@ -23,6 +23,7 @@ const chatPanel = $('#chat-panel')
 const chatToggle = $('#chat-toggle')
 const chatCount = $('#chat-count')
 const historyPanel = $('#history-panel')
+const timesliderSettings = $('#timeslider-settings')
 const revisionSlider = $('#revision-slider')
 const revisionLabel = $('#revision-label')
 const revisionPreview = $('#revision-preview')
@@ -98,6 +99,7 @@ const state = {
   export: null,
   historyRevision: null,
   historyRequest: 0,
+  historyText: null,
   emptyEditorPlaceholder: false,
 }
 const authorMapper = (() => {
@@ -740,7 +742,7 @@ async function openSharedPad(value) {
   const route = new URLSearchParams(url.hash.slice(1))
   const padId = route.get('pad')
   if (url.pathname !== '/' || !padId) throw invalidLink()
-  await openPad(padId)
+  await openPad(padId, {readOnlyId: route.get('readonly')})
   if (route.get('view') === 'timeslider') {
     const revision = route.get('rev')
     await openTimeslider(revision !== null && /^\d+$/.test(revision) ? Number(revision) : null)
@@ -1194,8 +1196,57 @@ revisionSlider.addEventListener('input', () => {
 
 let savedRevisions = new Set()
 
+const historySettingsKey = 'etherpad.timeslider-settings'
+const historyFont = $('#timeslider-font')
+const historyLineNumbers = $('#timeslider-line-numbers')
+const historyShowLineNumbers = $('#timeslider-line-numbers-toggle')
+const historyFollow = $('#timeslider-follow')
+const historySpeed = $('#timeslider-speed')
+historyFont.replaceChildren(...[...$('#setting-font').options].map((option) => option.cloneNode(true)))
+uiLanguage.text(historyFont.options[0], '默认')
+
+function readHistorySettings() {
+  try { return JSON.parse(localStorage.getItem(historySettingsKey)) || {} }
+  catch { return {} }
+}
+
+function applyHistorySettings({font, lineNumbers, follow, speed} = {}) {
+  const padView = effectiveViewSettings()
+  historyFont.value = font ?? padView.padFontFamily ?? ''
+  historyShowLineNumbers.checked = lineNumbers ?? padView.showLineNumbers ?? true
+  historyFollow.checked = follow !== false
+  updateCheckboxClass(historyShowLineNumbers)
+  updateCheckboxClass(historyFollow)
+  historySpeed.value = speed || '100'
+  revisionPreview.style.fontFamily = historyFont.value
+  setHidden(historyLineNumbers, !historyShowLineNumbers.checked)
+}
+
+for (const input of [historyFont, historyShowLineNumbers, historyFollow, historySpeed]) {
+  input.addEventListener('change', () => {
+    const settings = {
+      font: historyFont.value,
+      lineNumbers: historyShowLineNumbers.checked,
+      follow: historyFollow.checked,
+      speed: historySpeed.value,
+    }
+    localStorage.setItem(historySettingsKey, JSON.stringify(settings))
+    applyHistorySettings(settings)
+  })
+}
+
+function showTimesliderSettings(visible) {
+  if (visible) setHidden(exportPanel, true)
+  setHidden(timesliderSettings, !visible)
+  $('#timeslider-open-settings').setAttribute('aria-expanded', String(visible))
+}
+
+$('#timeslider-open-settings').addEventListener('click', () => showTimesliderSettings(timesliderSettings.hidden))
+$('#timeslider-close-settings').addEventListener('click', () => showTimesliderSettings(false))
+
 function timesliderUrl(revision) {
   const query = new URLSearchParams({pad: state.padId, view: 'timeslider', rev: String(revision)})
+  if (state.readOnlyId) query.set('readonly', state.readOnlyId)
   return `/#${query}`
 }
 
@@ -1215,7 +1266,10 @@ async function openTimeslider(revision = null, {pushHistory = true} = {}) {
   setHidden(settingsPanel, true)
   setHidden(sharePanel, true)
   setHidden(usersPanel, true)
+  showTimesliderSettings(false)
+  applyHistorySettings(readHistorySettings())
   state.historyRevision = null
+  state.historyText = null
   updateTimesliderMarkers()
   await loadRevision(Number(revisionSlider.value))
   setWindowTitle(`${state.padId} · Timeslider · Etherpad`)
@@ -1282,7 +1336,7 @@ function playTimeslider() {
     const timestamp = state.timesliderRevisions[revision]?.timestamp
     const nextTimestamp = state.timesliderRevisions[revision + 1]?.timestamp
     const gap = Math.max(80, Math.min(1500, (nextTimestamp ?? 0) - (timestamp ?? 0)))
-    const speed = $('#timeslider-speed').value
+    const speed = historySpeed.value
     state.timesliderPlaybackTimer = setTimeout(() => advance(revision + 1), speed === 'realtime' ? gap : Number(speed))
   }
   void advance(current === last ? 0 : current + 1)
@@ -1294,6 +1348,7 @@ $('#timeslider-forward').addEventListener('click', () => stepTimeslider(1))
 function returnToLivePad({updateUrl = true} = {}) {
   stopTimesliderPlayback()
   state.historyRequest++
+  showTimesliderSettings(false)
   setHidden(exportPanel, true)
   setHidden(historyPanel, true)
   setHidden($('#pad-toolbar'), false)
@@ -1304,7 +1359,10 @@ function returnToLivePad({updateUrl = true} = {}) {
   state.historyRevision = null
   updateRevisionSlider(state.revisionCount)
   setWindowTitle(`${state.padId} · Etherpad`)
-  if (updateUrl) history.replaceState({etherpadPadId: state.padId, etherpadView: 'live'}, '', `/#pad=${encodeURIComponent(state.padId)}`)
+  if (updateUrl) {
+    const url = state.readOnlyId ? `/read-only/${encodeURIComponent(state.readOnlyId)}` : `/#pad=${encodeURIComponent(state.padId)}`
+    history.replaceState({etherpadPadId: state.padId, etherpadView: 'live'}, '', url)
+  }
 }
 $('#timeslider-return-live').addEventListener('click', () => {
   returnToLivePad()
@@ -1321,7 +1379,21 @@ async function loadRevision(revision) {
     const value = await request(padUrl(`/revisions/${revision}?authors=1`))
     if (requestId !== state.historyRequest) return false
     revisionPreview.innerHTML = authorAwareHtml(value)
-    updateLineNumbers(value.text.replace(/\n$/, '').split('\n').length, $('#timeslider-line-numbers'))
+    const lines = value.text.replace(/\n$/, '').split('\n')
+    updateLineNumbers(lines.length, historyLineNumbers)
+    if (historyFollow.checked && state.historyText) {
+      const firstChanged = lines.findIndex((line, index) => line !== state.historyText[index])
+      const row = firstChanged >= 0 ? firstChanged : lines.length < state.historyText.length ? lines.length - 1 : -1
+      if (row >= 0) {
+        requestAnimationFrame(() => {
+          if (requestId !== state.historyRequest) return
+          const layout = revisionPreview.parentElement
+          const target = row * 27
+          if (target < layout.scrollTop || target + 64 > layout.scrollTop + layout.clientHeight) layout.scrollTop = target
+        })
+      }
+    }
+    state.historyText = lines
     const date = value.timestamp
       ? new Date(value.timestamp).toLocaleString(document.documentElement.lang)
       : uiLanguage.get('修订 {0}', revision + 1)
@@ -1329,9 +1401,8 @@ async function loadRevision(revision) {
     if (value.author && value.author !== '协作者') $('#timeslider-authors').textContent = value.author
     else uiLanguage.text($('#timeslider-authors'), value.author || '未知作者')
     uiLanguage.text(revisionLabel, '修订 {0} / 共 {1}', revision + 1, Number(revisionSlider.max) + 1)
-    const query = new URLSearchParams({pad: state.padId, view: 'timeslider', rev: String(revision)})
     if (!historyPanel.hidden && new URLSearchParams(location.hash.slice(1)).get('view') === 'timeslider') {
-      history.replaceState({etherpadPadId: state.padId, etherpadView: 'timeslider'}, '', `/#${query}`)
+      history.replaceState({etherpadPadId: state.padId, etherpadView: 'timeslider'}, '', timesliderUrl(revision))
     }
     return true
   } catch (error) {
@@ -1344,7 +1415,12 @@ async function loadRevision(revision) {
 function restorePadViewFromUrl() {
   if (!state.padId) return
   const route = new URLSearchParams(location.hash.slice(1))
-  if (route.get('pad') !== state.padId) return
+  if (route.get('pad') !== state.padId) {
+    if (state.readOnlyId && location.pathname === `/read-only/${encodeURIComponent(state.readOnlyId)}` && !historyPanel.hidden) {
+      returnToLivePad({updateUrl: false})
+    }
+    return
+  }
   if (route.get('view') === 'timeslider') {
     const revision = Number(route.get('rev'))
     if (historyPanel.hidden) void openTimeslider(revision, {pushHistory: false}).catch(showPadError)
@@ -1360,6 +1436,7 @@ window.addEventListener('popstate', restorePadViewFromUrl)
 window.addEventListener('hashchange', restorePadViewFromUrl)
 
 async function showExport(format, revision = null) {
+  showTimesliderSettings(false)
   if (revision == null) await finishSaving()
   const query = revision == null ? '' : `?revision=${encodeURIComponent(revision)}`
   const response = await request(padUrl(`/export/${format}${query}`))
@@ -1660,7 +1737,7 @@ const initialReadOnlyId = initialPath.get('readonly') || document.body.dataset.r
 if (initialPad) {
   openPad(initialPad, {readOnlyId: initialReadOnlyId})
     .then(() => {
-      if (initialPath.get('view') === 'timeslider' && !state.readOnlyId) {
+      if (initialPath.get('view') === 'timeslider') {
         const revision = Number(initialPath.get('rev'))
         void openTimeslider(Number.isSafeInteger(revision) ? revision : null, {pushHistory: false}).catch(showPadError)
       }
