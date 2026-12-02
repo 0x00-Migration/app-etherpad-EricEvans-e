@@ -36,4 +36,6 @@ GitHub Actions 使用 Ubuntu 24.04、Node.js 24、Bun 1.4.5 和 acdev 0.1.3。CI
 
 2026-12-03 在本地 Dopame OS x86-64 开发 VM 安装 Linux 构建。测试使用新建的 `vm-release-qa-20261203`，实测加粗和列表、双窗口双向编辑、跨窗口聊天、鼠标拖动历史滑块、按顺序播放修订、历史链接重载，以及经系统对话框保存 HTML 和 TXT。关闭先启动的窗口后，另一个窗口接管共享 worker，`/health` 返回 200，正文和聊天记录仍可读取。该轮日志未再出现 Stylo panic。正式验收将由赛事方在干净环境中复建。
 
+同日在另一个全新 Dopame OS x86-64 开发 VM 中安装了提交 `56a1db9` 的 CI 包。用一个没有 Etherpad 数据的新账户，从应用菜单启动。实测通过键盘换行并分别加粗两行，两行转换为独立列表项，两个窗口双向编辑与跨窗聊天，历史滑块回退和 8 个修订的顺序播放，以及通过系统对话框保存并检查 HTML 与 TXT。环境只安装了比赛应用及桌面测试工具，Etherpad 首次启动自动解包并使用系统自带依赖。[对应 CI 包](https://github.com/0x00-Migration/app-etherpad-EricEvans-e/actions/runs/46965796876)
+
 GitHub Actions 运行 [46774738797](https://github.com/0x00-Migration/app-etherpad-EricEvans-e/actions/runs/46774738797) 通过并验证了提交 `07b5ec3` 的比赛安装包。该运行使用的代码早于本次更新通知改动。工作流上传的安装包保留 30 天。
