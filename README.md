@@ -51,6 +51,8 @@ acdev test tests/etherpad.e2e.ts --bail --timeout 180000
 
 完整构建、自动化覆盖范围和比赛产物的验收说明见[实现架构与验证记录](docs/architecture.md)。
 
+比赛规则、Etherpad 项目卡片及最终验收要求见[Star Hunter 规则索引](docs/competition-rules.md)。
+
 ## 新功能
 
 - 「在另一窗口打开」使用 Dopame 的应用窗口 API。点击后系统打开新窗口并定位到当前 Pad。

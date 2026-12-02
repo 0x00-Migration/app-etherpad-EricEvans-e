@@ -1,6 +1,7 @@
 # Repository notes
 
 - Read [README.md](README.md) for build commands and the five contest acceptance steps. Read [docs/architecture.md](docs/architecture.md) for the implemented design and test coverage.
+- Read [docs/competition-rules.md](docs/competition-rules.md) before changing the migration scope or claiming contest compliance.
 - `upstream/etherpad` is a Git submodule pinned to Etherpad `v3.3.22`. Keep its checkout clean. Put Dopame changes in `patches/`, `adapter/`, `backend/` or `src/`.
 - `bun run prepare:runtime` creates generated files under `public/`. Edit their source files and rerun the script instead of editing generated runtime files.
 - The production runtime archive is platform-specific. Build the contest package on Linux x86-64. A Windows build is for the single-window preview.
