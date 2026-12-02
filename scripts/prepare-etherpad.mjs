@@ -1,6 +1,7 @@
 import {execFileSync, spawnSync} from 'node:child_process'
 import {createHash, randomUUID} from 'node:crypto'
 import {createReadStream} from 'node:fs'
+import {createRequire} from 'node:module'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -14,6 +15,7 @@ const archiveFormat = 2
 const revision = '6fd6a8715c1a196087fb21859135e67a0e9125ec'
 const marker = '.dopame-etherpad-runtime.json'
 const generatedBy = 'scripts/prepare-etherpad.mjs'
+const upstreamRequire = createRequire(path.join(upstream, 'src', 'package.json'))
 
 function git(args, cwd = projectRoot) {
   return execFileSync('git', args, {cwd, encoding: 'utf8', windowsHide: true}).trim()
@@ -103,18 +105,37 @@ async function prepare() {
     await buildArchive(patches, inputDigest)
   } else {
     await fs.access(path.join(runtimeDir, 'runtime.tar.gz'))
+    try {
+      upstreamRequire.resolve('esbuild')
+    } catch {
+      pnpm(['install', '--frozen-lockfile'])
+    }
     console.log(`Reusing Etherpad ${version} archive`)
   }
 
   const ui = path.join(publicRoot, 'etherpad-ui')
   await fs.mkdir(ui, {recursive: true})
   for (const [file, source] of Object.entries({
-    'index.html': 'index.html', 'app.js': 'src/main.js', 'app.css': 'src/main.css',
+    'app.js': 'src/main.js', 'app.css': 'src/main.css',
     'dopame-routes.cjs': 'adapter/dopame-routes.cjs', 'changeset.cjs': 'adapter/changeset.cjs',
     'pad-update-signal.cjs': 'adapter/pad-update-signal.cjs',
+    'etherpad-icons.woff2': 'upstream/etherpad/src/static/font/fontawesome-etherpad.woff2',
+    'etherpad-icons.woff': 'upstream/etherpad/src/static/font/fontawesome-etherpad.woff',
   })) {
-    await fs.copyFile(path.join(projectRoot, source), path.join(ui, file))
+    await fs.copyFile(path.resolve(projectRoot, source), path.join(ui, file))
   }
+  const [html, sourceCss] = await Promise.all([
+    fs.readFile(path.join(projectRoot, 'index.html'), 'utf8'),
+    fs.readFile(path.join(projectRoot, 'src', 'main.css'), 'utf8'),
+  ])
+  const {code: css} = await upstreamRequire('esbuild').transform(sourceCss, {
+    loader: 'css',
+    minify: false,
+    legalComments: 'inline',
+  })
+  const stylesheetLink = '<link rel="stylesheet" href="/app.css">'
+  if (!html.includes(stylesheetLink)) throw new Error('Etherpad HTML stylesheet link was not found')
+  await fs.writeFile(path.join(ui, 'index.html'), html.replace(stylesheetLink, `<style class="etherpad-app-styles" media="not all">${css}</style>`))
 }
 
 async function buildArchive(patches, inputDigest) {

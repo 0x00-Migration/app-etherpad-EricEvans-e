@@ -254,6 +254,8 @@ async function serveEmbeddedEtherpad() {
     ['/', 'index.html', 'text/html'],
     ['/app.js', 'app.js', 'application/javascript'],
     ['/app.css', 'app.css', 'text/css'],
+    ['/etherpad-icons.woff2', 'etherpad-icons.woff2', 'font/woff2'],
+    ['/etherpad-icons.woff', 'etherpad-icons.woff', 'font/woff'],
   ]) {
     pages.set(url, [await fs.readFile(path.join(assets, file)), `${type}; charset=utf-8`])
   }

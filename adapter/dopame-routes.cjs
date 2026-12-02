@@ -24,6 +24,11 @@ module.exports = (app, settings) => {
   const express = coreRequire('express')
   const api = coreRequire('./node/db/API.ts')
   const pads = coreRequire('./node/db/PadManager.ts')
+  const authors = coreRequire('./node/db/AuthorManager.ts')
+  const deletionTokens = coreRequire('./node/db/PadDeletionManager.ts')
+  const readOnlyManager = coreRequire('./node/db/ReadOnlyManager.ts').default
+  const serverSettings = coreRequire('./node/utils/Settings')
+  const exportHtml = coreRequire('./node/utils/ExportHtml.ts')
   const changeset = coreRequire('./static/js/Changeset.ts')
   const {Builder} = coreRequire('./static/js/Builder.ts')
   const {default: AttributeMap} = coreRequire('./static/js/AttributeMap.ts')
@@ -31,6 +36,7 @@ module.exports = (app, settings) => {
   const {updatePadClients} = coreRequire('./node/handler/PadMessageHandler.ts')
   const writes = new Map()
   const padUpdates = createPadUpdateSignal()
+  const activePresence = new Map()
 
   function writePad(padId, operation) {
     const current = (writes.get(padId) || Promise.resolve()).then(operation)
@@ -42,8 +48,47 @@ module.exports = (app, settings) => {
 
   async function snapshot(padId) {
     const {revisions: head} = await api.getRevisionsCount(padId)
-    const {html} = await api.getHTML(padId, head)
-    return {padId, html: bodyFragment(html), revisionCount: head + 1}
+    const [{html}, authorHtml] = await Promise.all([
+      api.getHTML(padId, String(head)),
+      exportedHtml(padId, head),
+    ])
+    return {padId, html: bodyFragment(html), authorHtml: bodyFragment(authorHtml), revisionCount: head + 1}
+  }
+
+  async function revisionData(padId) {
+    const pad = await pads.getPad(padId)
+    const head = pad.getHeadRevisionNumber()
+    const authorMap = new Map()
+    const palette = authors.getColorPalette()
+    await Promise.all(pad.getAllAuthors().map(async (authorId) => {
+      const author = await authors.getAuthor(authorId)
+      if (author) {
+        const color = palette[author.colorId] || author.colorId
+        authorMap.set(authorId, {name: author.name || '协作者', color})
+      }
+    }))
+    const revisions = await Promise.all(Array.from({length: head + 1}, async (_, revision) => {
+      const [timestamp, authorId] = await Promise.all([
+        pad.getRevisionDate(revision),
+        pad.getRevisionAuthor(revision),
+      ])
+      return {
+        revision,
+        timestamp,
+        author: authorMap.get(authorId)?.name || '协作者',
+        authorColor: authorMap.get(authorId)?.color || null,
+      }
+    }))
+    return revisions
+  }
+
+  async function exportedHtml(padId, revision) {
+    const pad = await pads.getPad(padId)
+    const atext = revision == null
+      ? pad.atext
+      : await pad.getInternalRevisionAText(Number(revision))
+    const colors = await pad.getAllAuthorColors()
+    return exportHtml.getHTMLFromAtext(pad, atext, colors)
   }
 
   async function readUpdateState(padId) {
@@ -92,25 +137,72 @@ module.exports = (app, settings) => {
     return author.authorID
   }
 
+  async function rejectReadOnly(padId, body) {
+    const readOnlyId = body?.readOnlyId
+    if (!readOnlyId) return
+    if (readOnlyId !== await readOnlyManager.getReadOnlyId(padId)) {
+      throw new Error('Invalid read-only link')
+    }
+    throw new Error('This Pad is read-only')
+  }
+
+  async function resolvePadContext(value) {
+    if (!readOnlyManager.isReadOnlyId(value)) return {padId: value, readOnlyId: null}
+    const padId = await readOnlyManager.getPadId(value)
+    if (!padId) throw new Error('Read-only Pad does not exist')
+    return {padId, readOnlyId: value}
+  }
+
+  async function requirePadCreator(padId, body) {
+    const pad = await pads.getPad(padId)
+    const authorId = await authorFor(body)
+    if (await pad.getRevisionAuthor(0) !== authorId) throw new Error('Only the Pad creator can perform this action')
+    return {pad, authorId}
+  }
+
   app.use(express.json({limit: '2mb'}))
   const uiRoot = process.env.DOPAME_APP_WEB
   const homeHtml = fs.readFileSync(path.join(uiRoot, 'index.html'), 'utf8')
   const appScript = fs.readFileSync(path.join(uiRoot, 'app.js'), 'utf8')
   const appStyle = fs.readFileSync(path.join(uiRoot, 'app.css'), 'utf8')
+  const etherpadIconsWoff2 = fs.readFileSync(path.join(uiRoot, 'etherpad-icons.woff2'))
+  const etherpadIconsWoff = fs.readFileSync(path.join(uiRoot, 'etherpad-icons.woff'))
   app.get(['/', '/app/etherpad/'], (_req, res) => res.type('html').send(homeHtml))
+  app.get('/read-only/:readOnlyId', async (req, res, next) => {
+    try {
+      const {padId, readOnlyId} = await resolvePadContext(req.params.readOnlyId)
+      if (!await pads.doesPadExist(padId)) return res.sendStatus(404)
+      const escapedPadId = padId.replace(/[&"<>]/g, (character) => ({'&': '&amp;', '"': '&quot;', '<': '&lt;', '>': '&gt;'}[character]))
+      res.type('html').send(homeHtml.replace('<body>', `<body data-pad-id="${escapedPadId}" data-read-only-id="${readOnlyId}">`))
+    } catch (error) { next(error) }
+  })
   app.get('/app.js', (_req, res) => res.type('application/javascript').send(appScript))
   app.get('/app.css', (_req, res) => res.type('text/css').send(appStyle))
+  app.get('/etherpad-icons.woff2', (_req, res) => res.type('font/woff2').send(etherpadIconsWoff2))
+  app.get('/etherpad-icons.woff', (_req, res) => res.type('font/woff').send(etherpadIconsWoff))
 
   route(app, 'post', '/dopame/api/pads', async (req, res) => {
     const padId = req.body?.padId
     if (!validPadId(padId)) throw new Error('Pad 名称仅支持 1–64 位字母、数字、下划线和连字符')
     const authorId = await authorFor(req.body)
-    const created = await writePad(padId, async () => {
-      if (await pads.doesPadExist(padId)) return false
-      await api.createPad(padId, '', authorId)
-      return true
+    const result = await writePad(padId, async () => {
+      if (await pads.doesPadExist(padId)) return {created: false, deletionToken: null}
+      const {deletionToken} = await api.createPad(padId, '', authorId)
+      return {created: true, deletionToken}
     })
-    res.status(created ? 201 : 200).json(await snapshot(padId))
+    const snapshotValue = await snapshot(padId)
+    res.status(result.created ? 201 : 200).json({...snapshotValue, deletionToken: result.deletionToken})
+  })
+
+  route(app, 'get', '/dopame/api/pads/:padId/access', async (req, res) => {
+    const padId = req.query.id || req.params.padId
+    const requestedReadOnlyId = req.query.readOnlyId
+    if (requestedReadOnlyId) {
+      const resolved = await resolvePadContext(requestedReadOnlyId)
+      if (resolved.padId !== padId) throw new Error('Read-only Pad token is invalid')
+      return res.json(resolved)
+    }
+    res.json({padId, readOnlyId: null})
   })
 
   route(app, 'get', '/dopame/api/pads/:padId', async (req, res) => {
@@ -156,14 +248,19 @@ module.exports = (app, settings) => {
       messages,
     }
     if (hasPadUpdate) {
-      const {html} = await api.getHTML(padId, String(current.revision))
+      const [{html}, authorHtml] = await Promise.all([
+        api.getHTML(padId, String(current.revision)),
+        exportedHtml(padId, String(current.revision)),
+      ])
       update.html = bodyFragment(html)
+      update.authorHtml = bodyFragment(authorHtml)
     }
     res.json(update)
   })
 
   route(app, 'put', '/dopame/api/pads/:padId', async (req, res) => {
     if (!validPadId(req.params.padId)) throw new Error('Invalid pad name')
+    await rejectReadOnly(req.params.padId, req.body)
     if (typeof req.body?.html !== 'string' || req.body.html.length > 1_000_000) throw new Error('Pad HTML is missing or too large')
     const authorId = await authorFor(req.body)
     const padId = req.params.padId
@@ -176,7 +273,14 @@ module.exports = (app, settings) => {
       const head = pad.getHeadRevisionNumber()
       if (baseRevision > head) throw new Error('Invalid base revision')
       const base = await pad.getInternalRevisionAText(baseRevision)
-      const next = await collectPadHTML(pad, req.body.html, authorId)
+      let next = await collectPadHTML(pad, req.body.html, authorId)
+      if (next.text.endsWith('\n\n')) {
+        const trimImportPadding = new Builder(next.text.length)
+        trimImportPadding.keepText(next.text.slice(0, -2))
+        trimImportPadding.remove(1, 1)
+        trimImportPadding.keepText('\n')
+        next = changeset.applyToAText(changeset.checkRep(trimImportPadding.toString()), next, pad.pool)
+      }
       let edit = makePatch({base, next, pool: pad.pool, changeset, AttributeMap, Builder})
       for (let rev = baseRevision + 1; rev <= head; rev++) {
         edit = changeset.follow(await pad.getRevisionChangeset(rev), edit, false, pad.pool)
@@ -189,19 +293,205 @@ module.exports = (app, settings) => {
     res.json(result)
   })
 
+  route(app, 'get', '/dopame/api/pads/:padId/timeslider', async (req, res) => {
+    if (!validPadId(req.params.padId)) throw new Error('Invalid pad name')
+    const padId = req.params.padId
+    const [{revisions}, {savedRevisions}] = await Promise.all([
+      api.getRevisionsCount(padId),
+      api.listSavedRevisions(padId),
+    ])
+    const timeline = await revisionData(padId)
+    res.json({revision: revisions, authors: timeline, savedRevisions})
+  })
+
+  route(app, 'get', '/dopame/api/pads/:padId/author-colors', async (req, res) => {
+    if (!validPadId(req.params.padId)) throw new Error('Invalid Pad name')
+    const pad = await pads.getPad(req.params.padId)
+    res.json({colors: await pad.getAllAuthorColors()})
+  })
+
+  route(app, 'post', '/dopame/api/pads/:padId/saved-revisions', async (req, res) => {
+    if (!validPadId(req.params.padId)) throw new Error('Invalid pad name')
+    await rejectReadOnly(req.params.padId, req.body)
+    const revision = req.body?.revision
+    if (!Number.isSafeInteger(revision) || revision < 0) throw new Error('Invalid revision number')
+    const saved = await writePad(req.params.padId, async () => {
+      const pad = await pads.getPad(req.params.padId)
+      if (revision > pad.getHeadRevisionNumber()) throw new Error('Revision does not exist')
+      const authorId = await authorFor(req.body)
+      return pad.addSavedRevision(revision, authorId, req.body?.label)
+    })
+    if (saved) padUpdates.notify(req.params.padId)
+    res.status(saved ? 201 : 200).json({saved: !!saved})
+  })
+
+  route(app, 'get', '/dopame/api/pads/:padId/settings', async (req, res) => {
+    if (!validPadId(req.params.padId)) throw new Error('Invalid pad name')
+    const pad = await pads.getPad(req.params.padId)
+    const authorId = typeof req.query.mapper === 'string'
+      ? await authorFor({mapper: req.query.mapper, name: req.query.name}) : null
+    const firstAuthor = await pad.getRevisionAuthor(0)
+    const options = pad.getPadSettings()
+    res.json({
+      enablePadWideSettings: !!serverSettings.enablePadWideSettings,
+      canEditPadSettings: !!serverSettings.enablePadWideSettings && firstAuthor === authorId,
+      canDeletePad: firstAuthor === authorId,
+      canDeleteWithoutToken: firstAuthor === authorId,
+      options,
+      enforceSettings: options.enforceSettings,
+    })
+  })
+
+  route(app, 'put', '/dopame/api/pads/:padId/settings', async (req, res) => {
+    if (!validPadId(req.params.padId)) throw new Error('Invalid pad name')
+    await rejectReadOnly(req.params.padId, req.body)
+    const requested = req.body?.options
+    if (!requested || typeof requested !== 'object' || Array.isArray(requested)) throw new Error('Pad settings are invalid')
+    const padId = req.params.padId
+    const updated = await writePad(padId, async () => {
+      const {pad} = await requirePadCreator(padId, req.body)
+      if (!serverSettings.enablePadWideSettings) throw new Error('Pad-wide settings are disabled')
+      pad.setPadSettings(requested)
+      await pad.saveToDatabase()
+      return {
+        canEditPadSettings: true,
+        options: pad.getPadSettings(),
+      }
+    })
+    padUpdates.notify(padId)
+    res.json(updated)
+  })
+
+  route(app, 'get', '/dopame/api/pads/:padId/share', async (req, res) => {
+    if (!validPadId(req.params.padId)) throw new Error('Invalid pad name')
+    const readOnlyId = await readOnlyManager.getReadOnlyId(req.params.padId)
+    res.json({readOnlyId})
+  })
+
+  route(app, 'get', '/dopame/api/pads/:padId/authors', async (req, res) => {
+    if (!validPadId(req.params.padId)) throw new Error('Invalid Pad name')
+    const mapper = req.query.mapper
+    if (typeof mapper !== 'string' || mapper.length < 8 || mapper.length > 160) throw new Error('A valid author mapper is required')
+    const pad = await pads.getPad(req.params.padId)
+    const [selfId, colorPalette, colors] = await Promise.all([
+      authorFor({mapper, name: req.query.name}),
+      authors.getColorPalette(),
+      pad.getAllAuthorColors(),
+    ])
+    const self = await authors.getAuthor(selfId)
+    let presence = activePresence.get(req.params.padId)
+    if (!presence) activePresence.set(req.params.padId, presence = new Map())
+    for (const [key, entry] of presence) if (Date.now() - entry.lastSeen > 15_000) presence.delete(key)
+    const contributors = [...presence.values()].map((entry) => {
+      const color = colors[entry.authorId] || colorPalette[entry.colorId] || '#9aa5b1'
+      return {id: entry.authorId, mapper: entry.mapper, name: entry.name, color, active: true}
+    })
+    res.json({
+      self: {name: self?.name || '', colorId: self?.colorId ?? 0},
+      palette: colorPalette,
+      contributors,
+    })
+  })
+
+  route(app, 'put', '/dopame/api/pads/:padId/author', async (req, res) => {
+    if (!validPadId(req.params.padId)) throw new Error('Invalid Pad name')
+    await rejectReadOnly(req.params.padId, req.body)
+    const authorId = await authorFor(req.body)
+    const name = authors.sanitizeAuthorName(req.body.name)
+    const colorId = Number(req.body.colorId)
+    if (name) await authors.setAuthorName(authorId, name)
+    if (Number.isInteger(colorId) && colorId >= 0 && colorId < authors.getColorPalette().length) {
+      await authors.setAuthorColorId(authorId, colorId)
+    }
+    res.json({name: await authors.getAuthorName(authorId), colorId: await authors.getAuthorColorId(authorId)})
+  })
+
+  route(app, 'post', '/dopame/api/pads/:padId/presence', async (req, res) => {
+    if (!validPadId(req.params.padId)) throw new Error('Invalid Pad name')
+    if (req.body?.readOnlyId) throw new Error('Read-only viewers are not Pad participants')
+    const mapper = req.body?.mapper
+    const authorId = await authorFor(req.body)
+    const author = await authors.getAuthor(authorId)
+    let presence = activePresence.get(req.params.padId)
+    if (!presence) activePresence.set(req.params.padId, presence = new Map())
+    presence.set(mapper, {mapper, authorId, name: author?.name || req.body?.name || '协作者', colorId: author?.colorId ?? 0, lastSeen: Date.now()})
+    res.status(204).end()
+  })
+
+  route(app, 'delete', '/dopame/api/pads/:padId/presence', async (req, res) => {
+    if (!validPadId(req.params.padId)) throw new Error('Invalid Pad name')
+    activePresence.get(req.params.padId)?.delete(req.body?.mapper)
+    res.status(204).end()
+  })
+
+  route(app, 'post', '/dopame/api/pads/:padId/delete', async (req, res) => {
+    if (!validPadId(req.params.padId)) throw new Error('Invalid pad name')
+    await rejectReadOnly(req.params.padId, req.body)
+    const token = req.body?.token
+    if (typeof token !== 'string' || !await deletionTokens.isValidDeletionToken(req.params.padId, token)) throw new Error('The Pad deletion token is invalid')
+    await api.deletePad(req.params.padId, token)
+    padUpdates.notify(req.params.padId)
+    res.status(204).end()
+  })
+
+  route(app, 'delete', '/dopame/api/pads/:padId/delete', async (req, res) => {
+    if (!validPadId(req.params.padId)) throw new Error('Invalid pad name')
+    await rejectReadOnly(req.params.padId, req.body)
+    await requirePadCreator(req.params.padId, req.body)
+    await api.deletePad(req.params.padId)
+    activePresence.delete(req.params.padId)
+    padUpdates.notify(req.params.padId)
+    res.status(204).end()
+  })
+
+  route(app, 'post', '/dopame/api/pads/:padId/import', async (req, res) => {
+    if (!validPadId(req.params.padId)) throw new Error('Invalid Pad name')
+    await rejectReadOnly(req.params.padId, req.body)
+    const {content, format} = req.body || {}
+    if (typeof content !== 'string' || content.length > 1_000_000) throw new Error('Import file is missing or too large')
+    if (!['html', 'text'].includes(format)) throw new Error('Import format must be html or text')
+    const html = format === 'html'
+      ? content
+      : content.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replace(/\r\n?|\n/g, '<br>')
+    const authorId = await authorFor(req.body)
+    const result = await writePad(req.params.padId, async () => {
+      await api.setHTML(req.params.padId, html, authorId)
+      return snapshot(req.params.padId)
+    })
+    padUpdates.notify(req.params.padId)
+    res.json(result)
+  })
+
   route(app, 'get', '/dopame/api/pads/:padId/revisions/:revision', async (req, res) => {
     if (!validPadId(req.params.padId)) throw new Error('Invalid pad name')
     const revision = Number(req.params.revision)
     if (!Number.isSafeInteger(revision) || revision < 0) throw new Error('Invalid revision number')
-    const [html, text] = await Promise.all([
-      api.getHTML(req.params.padId, String(revision)),
-      api.getText(req.params.padId, String(revision)),
+    const padId = req.params.padId
+    if (!await pads.doesPadExist(padId)) throw new Error('Pad does not exist')
+    const pad = await pads.getPad(padId)
+    if (revision > pad.getHeadRevisionNumber()) throw new Error('Revision does not exist')
+    const includeAuthors = req.query.authors === '1'
+    const [atext, record, colors] = await Promise.all([
+      pad.getInternalRevisionAText(revision),
+      includeAuthors ? pad.getRevision(revision) : null,
+      includeAuthors ? pad.getAllAuthorColors() : null,
     ])
-    res.json({revision, html: bodyFragment(html.html), text: text.text})
+    const {author: authorId, timestamp} = record?.meta || {}
+    const author = authorId ? await authors.getAuthor(authorId) : null
+    const html = bodyFragment(await exportHtml.getHTMLFromAtext(pad, atext, colors))
+    res.json({
+      revision,
+      timestamp: timestamp ?? null,
+      author: includeAuthors ? author?.name || '协作者' : null,
+      html,
+      authorHtml: html,
+      text: atext.text,
+    })
   })
 
   route(app, 'post', '/dopame/api/pads/:padId/restore', async (req, res) => {
     if (!validPadId(req.params.padId)) throw new Error('Invalid pad name')
+    await rejectReadOnly(req.params.padId, req.body)
     const revision = Number(req.body?.revision)
     if (!Number.isSafeInteger(revision) || revision < 0) throw new Error('Invalid revision number')
     const authorId = await authorFor(req.body)
@@ -221,6 +511,7 @@ module.exports = (app, settings) => {
 
   route(app, 'post', '/dopame/api/pads/:padId/chat', async (req, res) => {
     if (!validPadId(req.params.padId)) throw new Error('Invalid pad name')
+    await rejectReadOnly(req.params.padId, req.body)
     const text = req.body?.text
     if (typeof text !== 'string' || !text.trim() || text.length > 4000) throw new Error('聊天消息需要为 1–4000 个字符')
     const authorId = await authorFor(req.body)
@@ -231,13 +522,14 @@ module.exports = (app, settings) => {
 
   route(app, 'get', '/dopame/api/pads/:padId/export/:format', async (req, res) => {
     if (!validPadId(req.params.padId)) throw new Error('Invalid pad name')
+    const revision = req.query.revision == null ? undefined : String(req.query.revision)
     if (req.params.format === 'html') {
-      const result = await api.getHTML(req.params.padId)
-      res.type('html').set('Content-Disposition', `attachment; filename="${req.params.padId}.html"`).send(result.html)
+      const html = await exportedHtml(req.params.padId, revision)
+      res.type('html').set('Content-Disposition', `attachment; filename="${req.params.padId}.html"`).send(html)
       return
     }
     if (req.params.format === 'text') {
-      const result = await api.getText(req.params.padId)
+      const result = await api.getText(req.params.padId, revision)
       res.type('text/plain').set('Content-Disposition', `attachment; filename="${req.params.padId}.txt"`).send(result.text)
       return
     }

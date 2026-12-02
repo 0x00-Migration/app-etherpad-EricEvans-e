@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import {execFileSync} from 'node:child_process'
 import {createHash} from 'node:crypto'
+import {createRequire} from 'node:module'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -26,12 +27,26 @@ test('builds a relocatable Etherpad archive for this platform', async () => {
     const entry = path.join(runtime, 'src', 'node', 'server.ts')
     assert.equal(await fs.realpath(path.join(runtime, 'node_modules', 'ep_etherpad-lite', 'node', 'server.ts')), await fs.realpath(entry))
     for (const [file, source] of [
-      ['index.html', 'index.html'], ['app.js', 'src/main.js'], ['app.css', 'src/main.css'],
+      ['app.js', 'src/main.js'], ['app.css', 'src/main.css'],
       ['dopame-routes.cjs', 'adapter/dopame-routes.cjs'], ['changeset.cjs', 'adapter/changeset.cjs'],
       ['pad-update-signal.cjs', 'adapter/pad-update-signal.cjs'],
+      ['etherpad-icons.woff2', 'upstream/etherpad/src/static/font/fontawesome-etherpad.woff2'],
+      ['etherpad-icons.woff', 'upstream/etherpad/src/static/font/fontawesome-etherpad.woff'],
     ]) {
       assert.equal(await fs.readFile(path.join(path.dirname(packageDir), 'etherpad-ui', file), 'utf8'), await fs.readFile(new URL(`../${source}`, import.meta.url), 'utf8'))
     }
+    const html = await fs.readFile(path.join(path.dirname(packageDir), 'etherpad-ui', 'index.html'), 'utf8')
+    const css = await fs.readFile(path.join(path.dirname(packageDir), 'etherpad-ui', 'app.css'), 'utf8')
+    const sourceHtml = await fs.readFile(new URL('../index.html', import.meta.url), 'utf8')
+    const sourceCss = await fs.readFile(new URL('../src/main.css', import.meta.url), 'utf8')
+    const upstreamRequire = createRequire(new URL('../upstream/etherpad/src/package.json', import.meta.url))
+    const expectedCss = upstreamRequire('esbuild').transformSync(sourceCss, {
+      loader: 'css', minify: false, legalComments: 'inline',
+    }).code
+    assert.ok(html.startsWith(sourceHtml.slice(0, sourceHtml.indexOf('<link rel="stylesheet"'))))
+    assert.match(html, /<style class="etherpad-app-styles" media="not all">/)
+    assert.ok(html.includes(expectedCss))
+    assert.doesNotMatch(html, /<link rel="stylesheet" href="\/app\.css">/)
   } finally {
     assert.equal(path.dirname(await fs.realpath(data)), await fs.realpath(os.tmpdir()))
     await fs.rm(data, {recursive: true, maxRetries: 3})

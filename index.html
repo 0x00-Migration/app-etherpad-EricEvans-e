@@ -19,60 +19,200 @@
         </div>
         <p id="home-error" class="error" role="alert"></p>
       </form>
-      <div id="recent-pads" class="recent-pads" hidden>
+      <div id="recent-pads" class="recent-pads is-hidden">
         <h2>最近打开</h2>
         <ul id="recent-list"></ul>
       </div>
     </section>
 
-    <section id="editor-panel" class="panel editor-panel" hidden>
-      <header class="editor-header">
-        <div>
-          <h1 id="pad-title"></h1>
-          <p id="sync-status" class="sync-status" role="status">正在连接…</p>
+    <section id="editor-panel" class="editor-panel is-hidden">
+      <nav id="pad-toolbar" class="toolbar" aria-label="Pad 工具栏">
+        <div class="toolbar-group" role="toolbar" aria-label="格式工具栏">
+          <button type="button" data-command="bold" aria-label="加粗" title="加粗 (Ctrl+B)"><span class="ether-icon buttonicon-bold" aria-hidden="true"></span></button>
+          <button type="button" data-command="italic" aria-label="斜体" title="斜体 (Ctrl+I)"><span class="ether-icon buttonicon-italic" aria-hidden="true"></span></button>
+          <button type="button" data-command="underline" aria-label="下划线" title="下划线 (Ctrl+U)"><span class="ether-icon buttonicon-underline" aria-hidden="true"></span></button>
+          <button type="button" data-command="strikethrough" aria-label="删除线" title="删除线"><span class="ether-icon buttonicon-strikethrough" aria-hidden="true"></span></button>
+          <span class="toolbar-divider" aria-hidden="true"></span>
+          <button type="button" data-command="insertOrderedList" aria-label="有序列表" title="有序列表"><span class="ether-icon buttonicon-insertorderedlist" aria-hidden="true"></span></button>
+          <button type="button" data-command="insertUnorderedList" aria-label="无序列表" title="无序列表"><span class="ether-icon buttonicon-insertunorderedlist" aria-hidden="true"></span></button>
+          <button type="button" data-command="indent" aria-label="缩进" title="缩进"><span class="ether-icon buttonicon-indent" aria-hidden="true"></span></button>
+          <button type="button" data-command="outdent" aria-label="减少缩进" title="减少缩进"><span class="ether-icon buttonicon-outdent" aria-hidden="true"></span></button>
+          <span class="toolbar-divider" aria-hidden="true"></span>
+          <button type="button" data-command="undo" aria-label="撤销" title="撤销 (Ctrl+Z)"><span class="ether-icon buttonicon-undo" aria-hidden="true"></span></button>
+          <button type="button" data-command="redo" aria-label="重做" title="重做 (Ctrl+Y)"><span class="ether-icon buttonicon-redo" aria-hidden="true"></span></button>
+          <button type="button" data-command="clearAuthorship" aria-label="清除作者颜色" title="清除作者颜色"><span class="ether-icon buttonicon-clearauthorship" aria-hidden="true"></span></button>
         </div>
-        <button id="new-pad" type="button">返回</button>
+        <span class="toolbar-spacer"></span>
+        <div class="toolbar-group toolbar-actions" role="toolbar" aria-label="Pad 操作">
+          <button type="button" id="open-import-export" aria-label="导入/导出" title="导入/导出"><span class="ether-icon buttonicon-import_export" aria-hidden="true"></span></button>
+          <button type="button" id="open-history" aria-label="打开历史版本" title="Timeslider"><span class="ether-icon buttonicon-history" aria-hidden="true"></span></button>
+          <button type="button" id="save-revision" aria-label="保存修订" title="保存修订"><span class="ether-icon buttonicon-savedRevision" aria-hidden="true"></span></button>
+          <button type="button" id="open-settings" aria-label="设置" title="设置"><span class="ether-icon buttonicon-settings" aria-hidden="true"></span></button>
+          <button type="button" id="open-share" aria-label="分享" title="分享"><span class="ether-icon buttonicon-embed" aria-hidden="true"></span></button>
+          <button type="button" id="new-pad" aria-label="返回首页" title="返回首页"><span class="ether-icon buttonicon-home" aria-hidden="true"></span></button>
+          <button type="button" id="open-users" aria-label="参与者" title="参与者"><span class="ether-icon buttonicon-showusers" aria-hidden="true"></span><span id="user-count">1</span></button>
+        </div>
+      </nav>
+
+      <div id="pad-live-view">
+      <header class="pad-heading">
+        <h1 id="pad-title"></h1>
+        <p id="sync-status" class="sync-status" role="status">正在连接…</p>
       </header>
 
-      <section class="toolbar" aria-label="编辑和 Pad 工具">
-        <button type="button" data-command="bold" aria-label="加粗"><strong>B</strong></button>
-        <button type="button" data-command="italic" aria-label="斜体"><em>I</em></button>
-        <button type="button" data-command="insertUnorderedList" aria-label="无序列表">• 列表</button>
-        <button type="button" data-command="insertOrderedList" aria-label="有序列表">1. 列表</button>
-        <span class="toolbar-spacer"></span>
-        <button id="open-history" type="button">历史回放</button>
-        <button id="export-html" type="button">导出 HTML</button>
-        <button id="export-text" type="button">导出纯文本</button>
-        <button id="open-second-window" type="button">在另一窗口打开</button>
-      </section>
+      <main class="editor-layout">
+        <ol id="line-numbers" class="line-numbers" aria-label="行号" aria-hidden="true"><li>1</li></ol>
+        <div id="editor" class="document-editor" role="textbox" aria-label="文档正文"
+          aria-multiline="true" contenteditable="true" spellcheck="true"></div>
+      </main>
 
-      <div id="editor" class="document-editor" role="textbox" aria-label="文档正文"
-        aria-multiline="true" contenteditable="true" spellcheck="true"></div>
+      </div>
 
-      <section id="history-panel" class="subpanel" hidden>
-        <div class="subpanel-heading">
-          <h2>历史版本</h2>
-          <button id="restore-revision" type="button" disabled>恢复此版本</button>
-          <button id="close-history" class="quiet" type="button" aria-label="关闭历史版本">关闭</button>
+      <section id="history-panel" class="timeslider-page is-hidden">
+        <div class="timeslider-heading">
+          <div><h1 id="timeslider-revision-title">历史版本</h1><p id="timeslider-authors" class="timeslider-authors"></p></div>
+          <div class="timeslider-export-actions">
+            <button id="timeslider-export-html" type="button" aria-label="导出此修订 HTML">导出 HTML</button>
+            <button id="timeslider-export-text" type="button" aria-label="导出此修订纯文本">导出纯文本</button>
+            <button id="timeslider-return-live" class="primary" type="button">返回实时 Pad</button>
+          </div>
         </div>
-        <label for="revision-slider">时间滑块</label>
-        <input id="revision-slider" type="range" min="0" max="0" value="0">
-        <p id="revision-label" class="muted">暂无历史版本</p>
-        <div id="revision-preview" class="revision-preview" aria-label="历史版本预览"></div>
+        <div class="timeslider-controls" role="toolbar" aria-label="历史版本播放控制">
+          <button id="timeslider-play" type="button" aria-label="播放修订">▶</button>
+          <button id="timeslider-back" type="button" aria-label="上一个修订">‹</button>
+          <button id="timeslider-forward" type="button" aria-label="下一个修订">›</button>
+          <div class="timeslider-track-wrap">
+            <div id="timeslider-markers" class="timeslider-markers"></div>
+            <input id="revision-slider" type="range" aria-label="时间滑块" min="0" max="0" value="0">
+          </div>
+          <span id="revision-label" class="timeslider-timer" aria-live="polite">暂无历史版本</span>
+          <label class="timeslider-option"><input id="timeslider-show-authors" type="checkbox" checked>作者颜色</label>
+          <label class="timeslider-speed-label" for="timeslider-speed">播放速度
+            <select id="timeslider-speed"><option value="100">原始速度</option><option value="realtime">实时</option><option value="200">200 毫秒</option><option value="500">500 毫秒</option><option value="1000">1000 毫秒</option></select>
+          </label>
+        </div>
+        <main class="editor-layout timeslider-editor-layout">
+          <ol id="timeslider-line-numbers" class="line-numbers" aria-label="行号" aria-hidden="true"><li>1</li></ol>
+          <div id="revision-preview" class="document-editor revision-preview" aria-label="历史修订内容" aria-live="polite"></div>
+        </main>
       </section>
 
-      <section id="export-panel" class="subpanel" hidden>
+      <section id="export-panel" class="subpanel floating-panel is-hidden">
         <div class="subpanel-heading">
-          <h2 id="export-title">导出预览</h2>
-          <button id="download-export" type="button">下载文件</button>
-          <button id="close-export" class="quiet" type="button" aria-label="关闭导出预览">关闭</button>
+          <h2 id="export-title">导入/导出</h2>
+          <button id="close-export" class="quiet" type="button" aria-label="关闭导入导出">关闭</button>
+        </div>
+        <div id="export-actions" class="export-actions">
+          <button id="export-html" type="button">导出 HTML</button>
+          <button id="export-text" type="button">导出纯文本</button>
+          <label for="import-file">导入 HTML 或纯文本</label>
+          <input id="import-file" type="file" accept=".html,.htm,.txt,text/html,text/plain">
+          <button id="import-file-button" type="button" disabled>导入文件</button>
         </div>
         <p id="export-status" role="status"></p>
-        <pre id="export-preview" class="export-preview"></pre>
+        <pre id="export-preview" class="export-preview is-hidden"></pre>
+        <button id="download-export" type="button" class="is-hidden">下载文件</button>
       </section>
 
-      <section class="chat-panel" aria-label="Pad 聊天">
-        <div class="subpanel-heading"><h2>Pad 聊天</h2></div>
+      <section id="settings-panel" class="subpanel floating-panel settings-panel is-hidden">
+        <div class="subpanel-heading">
+          <h2>设置</h2>
+          <button id="close-settings" class="quiet" type="button" aria-label="关闭设置">关闭</button>
+        </div>
+        <div class="settings-columns">
+          <section aria-labelledby="user-settings-title">
+            <h3 id="user-settings-title">用户设置</h3>
+            <label class="setting-row"><input id="setting-show-chat" type="checkbox" checked>显示聊天</label>
+            <label class="setting-row"><input id="setting-sticky-chat" type="checkbox">聊天始终显示</label>
+            <label class="setting-row"><input id="setting-chat-users" type="checkbox">聊天和参与者合并</label>
+            <label class="setting-row"><input id="setting-author-colors" type="checkbox" checked>作者颜色</label>
+            <label class="setting-row"><input id="setting-fade-authors" type="checkbox" checked>淡化非活动作者颜色</label>
+            <label class="setting-row"><input id="setting-line-numbers" type="checkbox" checked>行号</label>
+            <label class="setting-row"><input id="setting-rtl" type="checkbox">从右向左阅读</label>
+            <label class="setting-row"><input id="setting-dark-mode" type="checkbox">深色模式</label>
+            <label class="setting-field" for="setting-font">字体
+              <select id="setting-font"><option value="">Normal</option><option>Quicksand</option><option>Roboto</option><option>Alegreya</option><option>PlayfairDisplay</option><option>Montserrat</option><option>OpenDyslexic</option><option>RobotoMono</option></select>
+            </label>
+            <label class="setting-field" for="setting-language">语言<select id="setting-language"></select></label>
+          </section>
+          <section aria-labelledby="pad-settings-title">
+            <h3 id="pad-settings-title">Pad 设置</h3>
+            <label class="setting-row"><input id="pad-setting-show-chat" type="checkbox" checked>显示聊天</label>
+            <label class="setting-row"><input id="pad-setting-sticky-chat" type="checkbox">聊天始终显示</label>
+            <label class="setting-row"><input id="pad-setting-chat-users" type="checkbox">聊天和参与者合并</label>
+            <label class="setting-row"><input id="pad-setting-author-colors" type="checkbox" checked>作者颜色</label>
+            <label class="setting-row"><input id="pad-setting-fade-authors" type="checkbox" checked>淡化非活动作者颜色</label>
+            <label class="setting-row"><input id="pad-setting-line-numbers" type="checkbox" checked>行号</label>
+            <label class="setting-row"><input id="pad-setting-rtl" type="checkbox">从右向左阅读</label>
+            <label class="setting-row"><input id="pad-setting-enforce" type="checkbox">对其他用户强制这些设置</label>
+            <label class="setting-field" for="pad-setting-font">字体
+              <select id="pad-setting-font"><option value="">Normal</option><option>Quicksand</option><option>Roboto</option><option>Alegreya</option><option>PlayfairDisplay</option><option>Montserrat</option><option>OpenDyslexic</option><option>RobotoMono</option></select>
+            </label>
+            <label class="setting-field" for="pad-setting-language">语言<select id="pad-setting-language"></select></label>
+          </section>
+        </div>
+        <section id="delete-pad-section" class="delete-pad-section is-hidden">
+          <button id="delete-pad" type="button" class="danger is-hidden">删除 Pad</button>
+          <button id="delete-pad-with-token" type="button" class="danger is-hidden">使用删除令牌删除 Pad</button>
+        </section>
+        <section class="settings-about"><h3>关于</h3><p>由 <a href="https://etherpad.org" target="_blank" rel="noreferrer">Etherpad</a> 提供</p></section>
+      </section>
+
+      <section id="share-panel" class="subpanel floating-panel share-panel is-hidden">
+        <div class="subpanel-heading">
+          <h2>分享此 Pad</h2>
+          <button id="close-share" class="quiet" type="button" aria-label="关闭分享">关闭</button>
+        </div>
+        <label class="setting-row"><input id="share-readonly" type="checkbox">使用只读链接</label>
+        <p>此选项只更改下方显示的链接和嵌入代码。请保留可编辑链接。</p>
+        <label class="setting-field" for="share-link">链接
+          <span class="copy-field"><input id="share-link" readonly><button id="copy-share-link" type="button">复制</button></span>
+        </label>
+        <label class="setting-field" for="share-embed">嵌入 URL
+          <span class="copy-field"><input id="share-embed" readonly><button id="copy-share-embed" type="button">复制</button></span>
+        </label>
+      </section>
+
+      <section id="deletion-token-modal" class="modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-labelledby="deletion-token-title">
+        <div class="subpanel deletion-token-card">
+          <h2 id="deletion-token-title">保存 Pad 删除令牌</h2>
+          <p>如果你丢失浏览器会话或更换设备，这是删除此 Pad 的唯一方式。此令牌只会在这里显示一次，请妥善保存。</p>
+          <div class="copy-field"><input id="deletion-token-value" readonly><button id="copy-deletion-token" type="button">复制</button></div>
+          <span id="deletion-token-copy-status" role="status"></span>
+          <button id="deletion-token-ack" class="primary" type="button">我已保存</button>
+        </div>
+      </section>
+
+      <section id="delete-confirm-modal" class="modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-labelledby="delete-confirm-title">
+        <div class="subpanel deletion-token-card">
+          <h2 id="delete-confirm-title">删除此 Pad？</h2>
+          <p>删除后，Pad 的正文、历史版本和聊天记录都将无法恢复。</p>
+          <label id="delete-token-entry-label" class="setting-field is-hidden" for="delete-token-entry">删除令牌<input id="delete-token-entry" autocomplete="off"></label>
+          <div class="confirm-actions"><button id="cancel-delete-pad" type="button">取消</button><button id="confirm-delete-pad" class="danger" type="button">确认删除</button></div>
+          <p id="delete-pad-error" class="error" role="alert"></p>
+        </div>
+      </section>
+
+      <section id="users-panel" class="subpanel floating-panel users-panel is-hidden">
+        <div class="subpanel-heading">
+          <h2>参与者</h2>
+          <button id="close-users" class="quiet" type="button" aria-label="关闭参与者">关闭</button>
+        </div>
+        <label for="author-name">你的名称</label>
+        <input id="author-name" maxlength="128" autocomplete="name">
+        <div id="author-colors" class="author-colors" role="group" aria-label="作者颜色"></div>
+        <button type="button" id="open-second-window">在另一窗口打开此 Pad</button>
+        <ol id="active-users" class="active-users"></ol>
+      </section>
+
+      <button id="chat-toggle" class="chat-toggle" type="button" aria-expanded="false" aria-controls="chat-panel">
+        聊天 <span id="chat-count">0</span>
+      </button>
+      <section id="chat-panel" class="chat-panel is-hidden" aria-label="Pad 聊天">
+        <div class="subpanel-heading">
+          <h2>Pad 聊天</h2>
+          <button id="close-chat" class="quiet" type="button" aria-label="收起聊天">收起</button>
+        </div>
         <ol id="chat-messages" class="chat-messages" aria-live="polite"></ol>
         <form id="chat-form" class="chat-form">
           <label class="visually-hidden" for="chat-message">聊天消息</label>
@@ -81,6 +221,7 @@
         </form>
         <p id="chat-error" class="error" role="alert"></p>
       </section>
+      <div id="app-error" class="app-error is-hidden" role="alert"></div>
     </section>
   </main>
 </body>

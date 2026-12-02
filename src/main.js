@@ -1,4 +1,15 @@
 const $ = (selector) => document.querySelector(selector)
+const initialAppStyles = document.getElementsByClassName('etherpad-app-styles')[0]
+if (initialAppStyles) {
+  const appCss = initialAppStyles.textContent || ''
+  initialAppStyles.remove()
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    const runtimeAppStyles = document.createElement('style')
+    runtimeAppStyles.className = 'etherpad-app-styles-runtime'
+    runtimeAppStyles.textContent = appCss
+    document.head.append(runtimeAppStyles)
+  }))
+}
 const homePanel = $('#home-panel')
 const editorPanel = $('#editor-panel')
 const createForm = $('#create-form')
@@ -7,22 +18,61 @@ const homeError = $('#home-error')
 const editor = $('#editor')
 const padTitle = $('#pad-title')
 const syncStatus = $('#sync-status')
+const lineNumbers = $('#line-numbers')
+const chatPanel = $('#chat-panel')
+const chatToggle = $('#chat-toggle')
+const chatCount = $('#chat-count')
 const historyPanel = $('#history-panel')
 const revisionSlider = $('#revision-slider')
 const revisionLabel = $('#revision-label')
 const revisionPreview = $('#revision-preview')
-const restoreButton = $('#restore-revision')
 const chatList = $('#chat-messages')
 const chatInput = $('#chat-message')
 const chatError = $('#chat-error')
 const exportPanel = $('#export-panel')
+const exportActions = $('#export-actions')
 const exportPreview = $('#export-preview')
 const exportTitle = $('#export-title')
 const downloadButton = $('#download-export')
 const exportStatus = $('#export-status')
+const importFile = $('#import-file')
+const importFileButton = $('#import-file-button')
+const settingsPanel = $('#settings-panel')
+const sharePanel = $('#share-panel')
+const usersPanel = $('#users-panel')
+const appError = $('#app-error')
+
+const reducedMotionPreference = window.matchMedia?.('(prefers-reduced-motion: reduce)')
+const applyReducedMotionPreference = () => document.documentElement.classList.toggle('reduce-motion', !!reducedMotionPreference?.matches)
+applyReducedMotionPreference()
+reducedMotionPreference?.addEventListener?.('change', applyReducedMotionPreference)
+
+function setHidden(element, hidden) {
+  if (element.hidden !== hidden) element.hidden = hidden
+  element.classList.toggle('is-hidden', hidden)
+}
+
+for (const element of document.querySelectorAll('.is-hidden')) element.hidden = true
+
+function updateCheckboxClass(input) {
+  input.classList.toggle('is-checked', input.checked)
+}
+
+for (const input of document.querySelectorAll('input')) {
+  if (input.type !== 'checkbox') continue
+  updateCheckboxClass(input)
+  input.addEventListener('change', () => updateCheckboxClass(input))
+}
 
 const state = {
   padId: null,
+  readOnlyId: null,
+  deletionToken: null,
+  canEditPadSettings: false,
+  padWideSettingsEnabled: false,
+  padSettings: null,
+  authors: [],
+  timesliderRevisions: [],
   authorName: 'Dopame 用户',
   baseRevision: 0,
   observedRevision: 0,
@@ -31,12 +81,24 @@ const state = {
   dirty: false,
   saving: false,
   composing: false,
+  inputBefore: null,
+  undoStack: [],
+  redoStack: [],
+  undoGroupAt: 0,
+  undoGroupKind: '',
   timer: null,
+  timesliderPlaybackTimer: null,
+  timesliderPlayback: null,
   updatesController: null,
+  presenceTimer: null,
   chatHead: -1,
+  chatOpen: false,
+  usersOpen: false,
+  chatAndUsersPinned: false,
   export: null,
   historyRevision: null,
   historyRequest: 0,
+  emptyEditorPlaceholder: false,
 }
 const authorMapper = (() => {
   const key = 'etherpad.author-mapper'
@@ -47,7 +109,6 @@ const authorMapper = (() => {
   }
   return value
 })()
-
 async function request(path, options = {}) {
   const response = await fetch(path, {headers: {'Content-Type': 'application/json', ...(options.headers || {})}, ...options})
   const type = response.headers.get('content-type') || ''
@@ -57,11 +118,360 @@ async function request(path, options = {}) {
 }
 
 const padUrl = (suffix = '') => `/dopame/api/pads/${encodeURIComponent(state.padId)}${suffix}`
-const identity = () => ({mapper: authorMapper, name: state.authorName})
+const identity = () => ({mapper: authorMapper, name: state.authorName, readOnlyId: state.readOnlyId || undefined})
+
+const lineBlocks = new Set(['DIV', 'P', 'LI', 'BLOCKQUOTE', 'PRE', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6'])
+
+function editorLineCount() {
+  let lineBreaks = 0
+  let hasText = false
+
+  function visit(node) {
+    if (node.nodeType === Node.TEXT_NODE) {
+      const lines = node.data.split('\n')
+      lineBreaks += lines.length - 1
+      hasText = !!lines[lines.length - 1] || (lines.length === 1 && hasText)
+      return
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return
+    if (node.tagName === 'BR') {
+      lineBreaks++
+      hasText = false
+      return
+    }
+    const isBlock = lineBlocks.has(node.tagName)
+    if (isBlock && hasText) {
+      lineBreaks++
+      hasText = false
+    }
+    const start = lineBreaks
+    for (const child of node.childNodes) visit(child)
+    if (isBlock && (hasText || start === lineBreaks)) {
+      lineBreaks++
+      hasText = false
+    }
+  }
+  for (const node of editor.childNodes) visit(node)
+  return Math.max(1, lineBreaks + Number(hasText))
+}
+
+function updateLineNumbers(lineCount = editorLineCount(), target = lineNumbers) {
+  if (target.childElementCount === lineCount) return
+  const numbers = document.createDocumentFragment()
+  for (let line = 1; line <= lineCount; line++) {
+    const item = document.createElement('li')
+    item.textContent = String(line)
+    numbers.append(item)
+  }
+  target.replaceChildren(numbers)
+}
+
+function authorAwareHtml({html, authorHtml}) {
+  if (!authorHtml) return html
+  const parsed = new DOMParser().parseFromString(`<body>${authorHtml}</body>`, 'text/html')
+  const colors = new Map()
+  for (const style of parsed.body.querySelectorAll('style')) {
+    // Etherpad exports one background rule per author with a validated hex color.
+    for (const [, authorClass, color] of style.textContent.matchAll(/\.(author[\w-]+)\s*\{background-color:\s*(#[\da-f]{3}(?:[\da-f]{3})?)\s*\}/gi)) {
+      colors.set(authorClass, color)
+    }
+    style.remove()
+  }
+  for (const span of parsed.body.querySelectorAll('span')) {
+    const authorClass = [...span.classList].find((name) => colors.has(name))
+    if (authorClass) {
+      span.classList.add('author-mark')
+      span.style.setProperty('--author-color', colors.get(authorClass))
+    }
+  }
+  return parsed.body.innerHTML
+}
+
+function isAuthorshipElement(element) {
+  if (!(element instanceof HTMLElement)) return false
+  if (element.hasAttribute('data-author')) return true
+  return [...element.classList].some((className) => className.includes('author'))
+}
+
+function showAppError(error) {
+  setHidden(appError, false)
+  appError.textContent = error?.message || String(error)
+}
+
+const userSettingsKey = 'etherpad.user-settings'
+const defaultUserSettings = {
+  showChat: true,
+  alwaysShowChat: false,
+  chatAndUsers: false,
+  showAuthorColors: true,
+  fadeInactiveAuthorColors: true,
+  showLineNumbers: true,
+  rtlIsTrue: false,
+  darkMode: false,
+  padFontFamily: '',
+  lang: 'zh-CN',
+}
+const interfaceLanguages = [
+  {id: 'zh-CN', label: '简体中文'},
+  {id: 'en', label: 'English'},
+]
+for (const selector of ['#setting-language', '#pad-setting-language']) {
+  const control = $(selector)
+  for (const language of interfaceLanguages) {
+    const option = document.createElement('option')
+    option.value = language.id
+    option.textContent = language.label
+    control.append(option)
+  }
+}
+
+function readUserSettings() {
+  try { return {...defaultUserSettings, ...JSON.parse(localStorage.getItem(userSettingsKey) || '{}')} }
+  catch { return {...defaultUserSettings} }
+}
+
+function applyViewSettings(options) {
+  const showChat = options.showChat !== false
+  state.chatAndUsersPinned = showChat && !!options.chatAndUsers
+  editor.dir = options.rtlIsTrue ? 'rtl' : 'ltr'
+  editor.classList.toggle('is-rtl', !!options.rtlIsTrue)
+  editor.style.fontFamily = options.padFontFamily || ''
+  editor.classList.toggle('author-colors-off', options.showAuthorColors === false)
+  editor.classList.toggle('fade-inactive-authors', options.fadeInactiveAuthorColors !== false)
+  setHidden(lineNumbers, options.showLineNumbers === false)
+  document.body.classList.toggle('dark-mode', !!options.darkMode)
+  editorPanel.classList.toggle('chat-and-users', state.chatAndUsersPinned)
+  if (!showChat) {
+    setHidden(chatPanel, true)
+    setHidden(chatToggle, true)
+    state.chatOpen = false
+  } else if (state.chatAndUsersPinned) {
+    setHidden(chatPanel, false)
+    setHidden(chatToggle, true)
+    state.chatOpen = true
+  } else {
+    setHidden(chatToggle, false)
+    state.chatOpen = !!options.alwaysShowChat
+    setHidden(chatPanel, !state.chatOpen)
+  }
+  setHidden(usersPanel, !state.chatAndUsersPinned && !state.usersOpen)
+  chatToggle.setAttribute('aria-expanded', String(state.chatOpen))
+  chatToggle.setAttribute('aria-label', state.chatOpen ? '关闭聊天' : '打开聊天')
+}
+
+function effectiveViewSettings(options = state.padSettings, user = readUserSettings()) {
+  if (options?.enforceSettings && !state.canEditPadSettings) {
+    return {
+      ...options.view,
+      showChat: options.showChat,
+      alwaysShowChat: options.alwaysShowChat,
+      chatAndUsers: options.chatAndUsers,
+    }
+  }
+  return {...(options?.view || {}), ...user}
+}
+
+function persistUserSetting(key, value) {
+  const settings = readUserSettings()
+  settings[key] = value
+  localStorage.setItem(userSettingsKey, JSON.stringify(settings))
+  applyViewSettings(effectiveViewSettings(state.padSettings, settings))
+}
+
+function fillSettingsForm(padSettings) {
+  state.padSettings = padSettings
+  const user = readUserSettings()
+  const padView = padSettings.view || {}
+  const userFields = {
+    'setting-show-chat': ['showChat', true],
+    'setting-sticky-chat': ['alwaysShowChat', false],
+    'setting-chat-users': ['chatAndUsers', false],
+    'setting-author-colors': ['showAuthorColors', true],
+    'setting-fade-authors': ['fadeInactiveAuthorColors', true],
+    'setting-line-numbers': ['showLineNumbers', true],
+    'setting-rtl': ['rtlIsTrue', false],
+    'setting-dark-mode': ['darkMode', false],
+  }
+  for (const [id, [key, defaultValue]] of Object.entries(userFields)) $( `#${id}`).checked = (user[key] ?? defaultValue) === true
+  $('#setting-font').value = user.padFontFamily || ''
+  $('#setting-language').value = user.lang || 'zh-CN'
+
+  const padFields = {
+    'pad-setting-show-chat': ['showChat', true, padSettings],
+    'pad-setting-sticky-chat': ['alwaysShowChat', false, padSettings],
+    'pad-setting-chat-users': ['chatAndUsers', false, padSettings],
+    'pad-setting-author-colors': ['showAuthorColors', true, padView],
+    'pad-setting-fade-authors': ['fadeInactiveAuthorColors', true, padView],
+    'pad-setting-line-numbers': ['showLineNumbers', true, padView],
+    'pad-setting-rtl': ['rtlIsTrue', false, padView],
+    'pad-setting-enforce': ['enforceSettings', false, padSettings],
+  }
+  for (const [id, [key, defaultValue, source]] of Object.entries(padFields)) $(`#${id}`).checked = (source[key] ?? defaultValue) === true
+  $('#pad-setting-font').value = padView.padFontFamily || ''
+  $('#pad-setting-language').value = padSettings.lang || 'zh-CN'
+  const editable = state.canEditPadSettings
+  for (const input of settingsPanel.querySelectorAll('input,select')) {
+    if (input.id.startsWith('pad-setting-')) input.disabled = !editable
+    if (input.id.startsWith('setting-')) input.disabled = !!padSettings.enforceSettings && !editable
+  }
+  setHidden($('#pad-settings-title').parentElement, !state.padWideSettingsEnabled)
+  setHidden($('#delete-pad-section'), state.readOnlyId != null)
+  setHidden($('#delete-pad'), !state.canDeletePad)
+  setHidden($('#delete-pad-with-token'), state.deletionToken == null)
+}
+
+async function loadSettings() {
+  const [settings, authorData] = await Promise.all([
+    request(padUrl(`/settings?mapper=${encodeURIComponent(authorMapper)}&name=${encodeURIComponent(state.authorName)}`)),
+    request(padUrl(`/authors?mapper=${encodeURIComponent(authorMapper)}&name=${encodeURIComponent(state.authorName)}`)),
+  ])
+  state.canEditPadSettings = settings.canEditPadSettings
+  state.padWideSettingsEnabled = settings.enablePadWideSettings
+  state.canDeletePad = settings.canDeletePad
+  state.authors = authorData
+  applyViewSettings(effectiveViewSettings(settings.options))
+  fillSettingsForm(settings.options)
+  $('#author-name').value = authorData.self.name || state.authorName
+  renderParticipants(authorData.contributors)
+  renderAuthorColors(authorData.palette, authorData.self.colorId)
+  await sendPresence()
+}
+
+function renderParticipants(participants = []) {
+  const list = $('#active-users')
+  list.replaceChildren()
+  for (const participant of participants) {
+    const item = document.createElement('li')
+    const swatch = document.createElement('span')
+    swatch.className = 'participant-color'
+    swatch.style.backgroundColor = participant.color
+    item.append(swatch, document.createTextNode(participant.name))
+    list.append(item)
+  }
+  $('#user-count').textContent = String(participants.length || 1)
+}
+
+function renderAuthorColors(palette, selected) {
+  const colors = $('#author-colors')
+  colors.replaceChildren()
+  palette.forEach((color, colorId) => {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.className = 'author-color-swatch'
+    button.style.backgroundColor = color
+    button.setAttribute('aria-label', `作者颜色 ${colorId + 1}`)
+    button.setAttribute('aria-pressed', String(colorId === selected))
+    button.addEventListener('click', async () => {
+      await request(padUrl('/author'), {method: 'PUT', body: JSON.stringify({...identity(), colorId})})
+      renderAuthorColors(palette, colorId)
+      await refreshParticipants()
+    })
+    colors.append(button)
+  })
+}
+
+async function refreshParticipants() {
+  if (!state.padId || state.readOnlyId) return
+  const authors = await request(padUrl(`/authors?mapper=${encodeURIComponent(authorMapper)}&name=${encodeURIComponent(state.authorName)}`))
+  state.authors = authors
+  renderParticipants(authors.contributors)
+  renderAuthorColors(authors.palette, authors.self.colorId)
+}
+
+async function refreshPadSettingsIfEnforced() {
+  if (!state.padId || state.readOnlyId) return
+  try {
+    const settings = await request(padUrl('/settings'))
+    const wasEnforced = !!state.padSettings?.enforceSettings && !state.canEditPadSettings
+    const isEnforced = !!settings.options.enforceSettings && !settings.canEditPadSettings
+    state.canEditPadSettings = settings.canEditPadSettings
+    state.padWideSettingsEnabled = settings.enablePadWideSettings
+    state.padSettings = settings.options
+    if (wasEnforced || isEnforced) {
+      applyViewSettings(effectiveViewSettings(settings.options))
+      if (!settingsPanel.hidden) fillSettingsForm(settings.options)
+    }
+  } catch (error) { console.warn('Could not refresh Pad settings:', error.message) }
+}
+
+async function sendPresence() {
+  if (!state.padId || state.readOnlyId) return
+  try { await request(padUrl('/presence'), {method: 'POST', body: JSON.stringify(identity())}) }
+  catch (error) { setHidden(appError, false); appError.textContent = error.message }
+}
+
+async function savePadSettings() {
+  const view = {
+    showAuthorColors: $('#pad-setting-author-colors').checked,
+    fadeInactiveAuthorColors: $('#pad-setting-fade-authors').checked,
+    showLineNumbers: $('#pad-setting-line-numbers').checked,
+    rtlIsTrue: $('#pad-setting-rtl').checked,
+    padFontFamily: $('#pad-setting-font').value,
+  }
+  const options = {
+    showChat: $('#pad-setting-show-chat').checked,
+    alwaysShowChat: $('#pad-setting-sticky-chat').checked,
+    chatAndUsers: $('#pad-setting-chat-users').checked,
+    enforceSettings: $('#pad-setting-enforce').checked,
+    lang: $('#pad-setting-language').value,
+    view,
+  }
+  const result = await request(padUrl('/settings'), {method: 'PUT', body: JSON.stringify({options, ...identity()})})
+  state.padSettings = result.options
+  applyViewSettings(effectiveViewSettings(result.options))
+  fillSettingsForm(result.options)
+}
+
+function bindSettingsForm() {
+  for (const [id, key] of [
+    ['setting-show-chat', 'showChat'], ['setting-sticky-chat', 'alwaysShowChat'],
+    ['setting-chat-users', 'chatAndUsers'], ['setting-author-colors', 'showAuthorColors'],
+    ['setting-fade-authors', 'fadeInactiveAuthorColors'], ['setting-line-numbers', 'showLineNumbers'],
+    ['setting-rtl', 'rtlIsTrue'], ['setting-dark-mode', 'darkMode'],
+  ]) $(`#${id}`).addEventListener('change', (event) => persistUserSetting(key, event.currentTarget.checked))
+  $('#setting-font').addEventListener('change', (event) => persistUserSetting('padFontFamily', event.currentTarget.value))
+  $('#setting-language').addEventListener('change', (event) => persistUserSetting('lang', event.currentTarget.value))
+
+  const padSettingsInputs = [...settingsPanel.querySelectorAll('input,select')]
+    .filter((input) => input.id.startsWith('pad-setting-'))
+  for (const input of padSettingsInputs) input.addEventListener('change', () => {
+    savePadSettings().catch((error) => { setHidden(appError, false); appError.textContent = error.message })
+  })
+  $('#author-name').addEventListener('change', async () => {
+    state.authorName = $('#author-name').value.trim().slice(0, 128) || 'Dopame 用户'
+    localStorage.setItem('etherpad.author-name', state.authorName)
+    await request(padUrl('/author'), {method: 'PUT', body: JSON.stringify({...identity(), name: state.authorName})})
+    const authors = await request(padUrl(`/authors?mapper=${encodeURIComponent(authorMapper)}&name=${encodeURIComponent(state.authorName)}`))
+    renderParticipants(authors.contributors)
+  })
+}
+
+function saveUndoState(html, group = 'command') {
+  if (!state.undoStack.length || state.undoStack[state.undoStack.length - 1] !== html) {
+    state.undoStack.push(html)
+    if (state.undoStack.length > 100) state.undoStack.shift()
+  }
+  state.redoStack.length = 0
+  state.undoGroupAt = Date.now()
+  state.undoGroupKind = group
+}
+
+function restoreUndoState(from, to) {
+  if (from.length === 0) return
+  const current = editor.innerHTML
+  to.push(current)
+  editor.innerHTML = from.pop()
+  updateLineNumbers()
+  const range = document.createRange()
+  range.selectNodeContents(editor)
+  range.collapse(false)
+  selectRange(range)
+  debounceSave()
+}
+
 const debounceSave = () => {
   state.dirty = true
-  syncStatus.textContent = '本地更改尚未同步…'
-  syncStatus.dataset.state = 'pending'
+  setSyncStatus('pending', '本地更改尚未同步…')
   clearTimeout(state.timer)
   state.timer = setTimeout(savePad, 180)
 }
@@ -78,7 +488,7 @@ async function savePad() {
     if (!state.dirty && result.html !== html) {
       // Normalize the confirmed revision before the next edit. Keep the caret
       // at the same text offset where the platform supplied one.
-      replaceEditor(result.html)
+      replaceEditor(authorAwareHtml(result))
     }
     if (state.pendingRemote && state.pendingRemote.revision <= state.baseRevision) {
       state.pendingRemote = null
@@ -87,12 +497,19 @@ async function savePad() {
       state.baseRevision = state.pendingRemote.revision
       state.pendingRemote = null
     }
-    syncStatus.textContent = state.dirty ? '还有更改等待同步…' : '已同步 · 实时协作已开启'
-    syncStatus.dataset.state = state.dirty ? 'pending' : 'ready'
+    setSyncStatus(state.dirty ? 'pending' : 'ready', state.dirty ? '还有更改等待同步…' : '已同步 · 实时协作已开启')
     updateRevisionSlider(result.revisionCount)
+    updateLineNumbers()
   } catch (error) {
-    syncStatus.textContent = `同步失败：${error.message}`
-    syncStatus.dataset.state = 'error'
+    setSyncStatus('error', `同步失败：${error.message}`)
+    try {
+      const latest = await request(padUrl())
+      const latestRevision = latest.revisionCount - 1
+      if (latestRevision > state.baseRevision) {
+        state.baseRevision = latestRevision
+        state.observedRevision = Math.max(state.observedRevision, latestRevision)
+      }
+    } catch {}
   } finally {
     state.saving = false
     if (state.dirty && !state.composing) state.timer = setTimeout(savePad, 700)
@@ -101,10 +518,8 @@ async function savePad() {
 
 function updateRevisionSlider(count) {
   state.revisionCount = count
+  if (!historyPanel.hidden) return
   revisionSlider.max = String(Math.max(0, count - 1))
-  if (!historyPanel.hidden && state.historyRevision == null) revisionSlider.value = String(Math.max(0, count - 1))
-  revisionLabel.textContent = count > 0 ? `共 ${count} 个版本 · 当前 ${Number(revisionSlider.value) + 1}` : '暂无历史版本'
-  restoreButton.disabled = count < 1 || state.historyRevision == null
 }
 
 function appendChatMessages(messages) {
@@ -117,6 +532,10 @@ function appendChatMessages(messages) {
     chatList.append(item)
     state.chatHead = Math.max(state.chatHead, message.index ?? state.chatHead + 1)
   }
+  chatCount.textContent = String(chatList.childElementCount)
+  const ownPrefix = `${state.authorName}：`
+  const ownMessages = [...chatList.children].filter((item) => item.textContent?.startsWith(ownPrefix)).length
+  chatToggle.dataset.unread = String(Math.max(0, chatList.childElementCount - ownMessages))
 }
 
 async function refreshChat() {
@@ -137,39 +556,45 @@ async function refreshPad(padId, controller) {
     try {
       const update = await request(padUrl(`/updates?revision=${state.observedRevision}&chatAfter=${state.chatHead}`), {signal})
       if (state.padId !== padId) return
-      if (!update) continue
+      if (!update) {
+        if (syncStatus.dataset.state === 'error' && !state.dirty && !state.saving) setSyncStatus('ready', '已连接 · 实时协作已开启')
+        continue
+      }
 
       const revision = update.revisionCount - 1
       state.observedRevision = Math.max(state.observedRevision, revision)
       updateRevisionSlider(update.revisionCount)
       if (update.html !== undefined && revision > state.baseRevision && !state.dirty && !state.saving && !state.composing) {
-        replaceEditor(update.html)
+        replaceEditor(authorAwareHtml(update))
         state.baseRevision = revision
         state.pendingRemote = null
-        syncStatus.textContent = '收到其他窗口的更新 · 已同步'
-        syncStatus.dataset.state = 'ready'
+        setSyncStatus('ready', '收到其他窗口的更新 · 已同步')
       } else if (update.html !== undefined && revision > state.baseRevision) {
         if (!state.pendingRemote || revision > state.pendingRemote.revision) {
-          state.pendingRemote = {revision, html: update.html}
+          state.pendingRemote = {revision, html: authorAwareHtml(update)}
         }
       }
       appendChatMessages(update.messages)
     } catch (error) {
       if (signal.aborted || state.padId !== padId) return
-      syncStatus.textContent = `连接中断：${error.message}`
-      syncStatus.dataset.state = 'error'
+      setSyncStatus('error', `连接中断：${error.message}`)
       await new Promise((resolve) => setTimeout(resolve, 700))
     }
   }
 }
 
-async function openPad(padId) {
+async function openPad(padId, {readOnlyId = null, deletionToken = null} = {}) {
   const name = String(padId || '').trim()
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(name)) throw new Error('Pad 名称仅支持 1–64 位字母、数字、下划线和连字符。')
-  if (state.padId === name) return
+  if (state.padId === name && state.readOnlyId === readOnlyId) return
   await finishSaving()
+  const access = await request(`/dopame/api/pads/${encodeURIComponent(name)}/access?id=${encodeURIComponent(name)}${readOnlyId ? `&readOnlyId=${encodeURIComponent(readOnlyId)}` : ''}`)
+  readOnlyId = access.readOnlyId
+  state.readOnlyId = readOnlyId
+  state.deletionToken = deletionToken
   const pad = await request(`/dopame/api/pads/${encodeURIComponent(name)}`)
   state.updatesController?.abort()
+  stopTimesliderPlayback()
   state.padId = name
   state.authorName = localStorage.getItem('etherpad.author-name') || 'Dopame 用户'
   state.revisionCount = pad.revisionCount
@@ -177,16 +602,31 @@ async function openPad(padId) {
   state.observedRevision = state.baseRevision
   state.pendingRemote = null
   state.chatHead = -1
+  state.usersOpen = false
+  state.undoStack.length = 0
+  state.redoStack.length = 0
+  state.undoGroupAt = 0
+  state.undoGroupKind = ''
   chatList.replaceChildren()
+  chatCount.textContent = '0'
   state.dirty = false
-  editor.innerHTML = pad.html
+  editor.innerHTML = authorAwareHtml(pad)
+  state.emptyEditorPlaceholder = editor.textContent.trim() === ''
+  updateLineNumbers()
+  $('#author-name').value = state.authorName
   padTitle.textContent = name
-  homePanel.hidden = true
-  editorPanel.hidden = false
-  historyPanel.hidden = true
-  exportPanel.hidden = true
-  syncStatus.textContent = '已连接 · 实时协作已开启'
-  syncStatus.dataset.state = 'ready'
+  setHidden(homePanel, true)
+  setHidden(editorPanel, false)
+  setHidden($('#pad-toolbar'), false)
+  setHidden($('#pad-live-view'), false)
+  setHidden(historyPanel, true)
+  setHidden(exportPanel, true)
+  setHidden(settingsPanel, true)
+  setHidden(sharePanel, true)
+  setHidden(usersPanel, true)
+  setHidden(chatPanel, !state.chatOpen)
+  chatToggle.setAttribute('aria-expanded', String(state.chatOpen))
+  setSyncStatus('ready', '已连接 · 实时协作已开启')
   updateRevisionSlider(pad.revisionCount)
   const controller = new AbortController()
   state.updatesController = controller
@@ -194,7 +634,44 @@ async function openPad(padId) {
   rememberPad(name)
   setWindowTitle(`${name} · Etherpad`)
   void refreshChat()
-  history.replaceState(null, '', `/#pad=${encodeURIComponent(name)}`)
+  await loadSettings()
+  editor.contentEditable = String(!state.readOnlyId)
+  for (const button of document.querySelectorAll('#pad-toolbar button')) {
+    button.disabled = !!state.readOnlyId && !['open-history', 'open-import-export', 'open-share', 'new-pad', 'open-users'].includes(button.id)
+  }
+  $('#open-settings').disabled = !!state.readOnlyId
+  if (state.readOnlyId) setHidden(chatToggle, true)
+  if (state.readOnlyId) {
+    setHidden(chatPanel, true)
+    state.chatOpen = false
+  } else {
+    applyViewSettings(effectiveViewSettings())
+  }
+  setHidden($('#delete-pad'), !!state.readOnlyId || !state.canDeletePad)
+  setHidden($('#delete-pad-with-token'), !!state.readOnlyId || state.deletionToken == null)
+  clearInterval(state.presenceTimer)
+  if (!state.readOnlyId) {
+    state.presenceTimer = setInterval(() => {
+      void sendPresence()
+      void refreshParticipants()
+      void refreshPadSettingsIfEnforced()
+    }, 5000)
+  }
+  const hash = new URLSearchParams({pad: name})
+  if (state.readOnlyId) {
+    document.body.dataset.padId = name
+    document.body.dataset.readOnlyId = state.readOnlyId
+    history.replaceState(null, '', `/read-only/${encodeURIComponent(state.readOnlyId)}`)
+  } else {
+    document.body.removeAttribute('data-read-only-id')
+    document.body.removeAttribute('data-pad-id')
+    history.replaceState({etherpadPadId: name, etherpadView: 'live'}, '', `/#${hash}`)
+  }
+  if (state.deletionToken && !localStorage.getItem(`etherpad.deletion-token-shown.${name}`)) {
+    $('#deletion-token-value').value = state.deletionToken
+    $('#deletion-token-copy-status').textContent = ''
+    setHidden($('#deletion-token-modal'), false)
+  }
 }
 
 // On first launch the bundled dependency archive is expanded into app data.
@@ -223,8 +700,8 @@ createForm.addEventListener('submit', async (event) => {
   homeError.textContent = ''
   const padId = padNameInput.value.trim() || `pad-${Date.now().toString(36)}`
   try {
-    await request('/dopame/api/pads', {method: 'POST', body: JSON.stringify({padId, ...identity()})})
-    await openPad(padId)
+    const result = await request('/dopame/api/pads', {method: 'POST', body: JSON.stringify({padId, ...identity()})})
+    await openPad(padId, {deletionToken: result.deletionToken})
   } catch (error) {
     homeError.textContent = error.message
   }
@@ -243,20 +720,66 @@ $('#new-pad').addEventListener('click', async () => {
   catch (error) { syncStatus.textContent = error.message; return }
   state.updatesController?.abort()
   state.updatesController = null
+  clearInterval(state.presenceTimer)
+  void request(padUrl('/presence'), {method: 'DELETE', body: JSON.stringify({mapper: authorMapper})}).catch(() => {})
   state.padId = null
   state.historyRequest++
   state.export = null
   setWindowTitle('Etherpad')
-  editorPanel.hidden = true
-  homePanel.hidden = false
+  setHidden(editorPanel, true)
+  setHidden(homePanel, false)
   renderRecentPads()
   history.replaceState(null, '', '/')
 })
 
-editor.addEventListener('input', debounceSave)
-editor.addEventListener('compositionstart', () => { state.composing = true })
+editor.addEventListener('beforeinput', (event) => {
+  if (event.inputType === 'historyUndo') {
+    event.preventDefault()
+    restoreUndoState(state.undoStack, state.redoStack)
+    return
+  }
+  if (event.inputType === 'historyRedo') {
+    event.preventDefault()
+    restoreUndoState(state.redoStack, state.undoStack)
+    return
+  }
+  state.inputBefore = editor.innerHTML
+})
+editor.addEventListener('input', (event) => {
+  if (state.emptyEditorPlaceholder) {
+    state.emptyEditorPlaceholder = false
+    if (event.inputType !== 'insertParagraph' && editor.firstChild?.nodeName === 'BR' && editor.textContent?.trim()) {
+      editor.firstChild.remove()
+    }
+  }
+  updateLineNumbers()
+  if (state.inputBefore != null && state.inputBefore !== editor.innerHTML) {
+    const group = /^(insertText|deleteContentBackward|deleteContentForward)$/.test(event.inputType)
+      ? 'typing'
+      : event.inputType
+    const coalesce = group === 'typing' && state.undoGroupKind === group && Date.now() - state.undoGroupAt < 800
+    if (!coalesce) saveUndoState(state.inputBefore, group)
+  }
+  state.inputBefore = null
+  debounceSave()
+})
+editor.addEventListener('keydown', (event) => {
+  if (!(event.ctrlKey || event.metaKey)) return
+  const key = event.key.toLowerCase()
+  if (key === 'z') {
+    event.preventDefault()
+    restoreUndoState(event.shiftKey ? state.redoStack : state.undoStack, event.shiftKey ? state.undoStack : state.redoStack)
+  } else if (key === 'y') {
+    event.preventDefault()
+    restoreUndoState(state.redoStack, state.undoStack)
+  }
+})
+editor.addEventListener('compositionstart', () => { state.composing = true; state.inputBefore = editor.innerHTML })
 editor.addEventListener('compositionend', () => {
   state.composing = false
+  if (state.inputBefore != null && state.inputBefore !== editor.innerHTML) saveUndoState(state.inputBefore, 'composition')
+  state.inputBefore = null
+  updateLineNumbers()
   debounceSave()
 })
 // Dopame exposes execCommand(), but the current runtime returns false for these commands.
@@ -294,6 +817,7 @@ function replaceEditor(html) {
     }
   }
   editor.innerHTML = html
+  updateLineNumbers()
   if (!offsets) return
 
   function positionAt(textOffset) {
@@ -334,14 +858,37 @@ function applyFormat(command) {
     return
   }
   editor.focus()
-  if (command === 'bold' || command === 'italic') {
+  const before = editor.innerHTML
+  if (['bold', 'italic', 'underline', 'strikethrough'].includes(command)) {
     if (range.collapsed) return
-    const mark = document.createElement(command === 'bold' ? 'strong' : 'em')
+    const tagName = {bold: 'strong', italic: 'em', underline: 'u', strikethrough: 's'}[command]
+    const mark = document.createElement(tagName)
     mark.append(range.extractContents())
     range.insertNode(mark)
     range.selectNodeContents(mark)
     selectRange(range)
   } else {
+    if (command === 'undo') {
+      restoreUndoState(state.undoStack, state.redoStack)
+      return
+    }
+    if (command === 'redo') {
+      restoreUndoState(state.redoStack, state.undoStack)
+      return
+    }
+    if (command === 'indent' || command === 'outdent') {
+      applyIndent(command === 'outdent')
+      if (before !== editor.innerHTML) saveUndoState(before)
+      updateLineNumbers()
+      debounceSave()
+      return
+    }
+    if (command === 'clearAuthorship') {
+      clearAuthorshipSelection(range)
+      if (before !== editor.innerHTML) saveUndoState(before)
+      debounceSave()
+      return
+    }
     const tag = command === 'insertOrderedList' ? 'ol' : 'ul'
     const list = document.createElement(tag)
     if (range.collapsed) {
@@ -359,75 +906,267 @@ function applyFormat(command) {
     range.collapse(false)
     selectRange(range)
   }
+  if (before !== editor.innerHTML) saveUndoState(before)
+  updateLineNumbers()
   debounceSave()
 }
 
+function applyIndent(outdent) {
+  const range = editorSelection
+  const node = range.startContainer.nodeType === Node.ELEMENT_NODE ? range.startContainer : range.startContainer.parentElement
+  const item = node?.closest('li')
+  if (!item || !editor.contains(item)) return
+  const list = item.parentElement
+  if (!outdent) {
+    const previous = item.previousElementSibling
+    if (!previous || !['UL', 'OL'].includes(list.tagName)) return
+    let nested = previous.lastElementChild
+    if (!nested || nested.tagName !== list.tagName || !['UL', 'OL'].includes(nested.tagName)) {
+      nested = document.createElement(list.tagName.toLowerCase())
+      previous.append(nested)
+    }
+    nested.append(item)
+  } else {
+    const parentItem = list?.parentElement?.closest('li')
+    if (!parentItem || !editor.contains(parentItem)) return
+    const outerList = parentItem.parentElement
+    parentItem.after(item)
+    if (list.childElementCount === 0) list.remove()
+    if (parentItem.childElementCount === 0 && !parentItem.textContent?.trim()) parentItem.remove()
+    if (outerList.childElementCount === 0) outerList.remove()
+  }
+  const nextRange = document.createRange()
+  nextRange.selectNodeContents(item)
+  nextRange.collapse(false)
+  selectRange(nextRange)
+}
+
+function clearAuthorshipSelection(range) {
+  const root = range.commonAncestorContainer.nodeType === Node.ELEMENT_NODE
+    ? range.commonAncestorContainer
+    : range.commonAncestorContainer.parentElement
+  const candidates = new Set()
+  let parent = root instanceof Element ? root : root?.parentElement
+  while (parent && editor.contains(parent) && !isAuthorshipElement(parent)) parent = parent.parentElement
+  if (parent && editor.contains(parent)) candidates.add(parent)
+  for (const element of editor.querySelectorAll('*')) {
+    if (isAuthorshipElement(element) && range.intersectsNode(element)) candidates.add(element)
+  }
+  for (const element of candidates) {
+    element.removeAttribute('data-author')
+    element.style.removeProperty('--author-color')
+    for (const className of [...element.classList]) if (className.includes('author')) element.classList.remove(className)
+  }
+}
+
 document.addEventListener('selectionchange', rememberSelection)
-for (const button of document.querySelectorAll('[data-command]')) {
+for (const button of document.querySelectorAll('#pad-toolbar .toolbar-group button')) {
+  if (!button.hasAttribute('data-command')) continue
   button.addEventListener('pointerdown', (event) => {
     rememberSelection()
     event.preventDefault()
   })
-  button.addEventListener('click', () => applyFormat(button.dataset.command))
+  button.addEventListener('click', () => applyFormat(button.getAttribute('data-command')))
 }
 
 $('#open-history').addEventListener('click', async () => {
   try { await finishSaving() }
   catch (error) { showPadError(error); return }
-  historyPanel.hidden = false
-  exportPanel.hidden = true
-  state.historyRevision = null
-  const max = Math.max(0, state.revisionCount - 1)
-  revisionSlider.min = '0'; revisionSlider.max = String(max); revisionSlider.value = String(max)
-  await loadRevision(max)
+  try { await openTimeslider() }
+  catch (error) { showPadError(error) }
 })
-$('#close-history').addEventListener('click', () => { historyPanel.hidden = true; state.historyRevision = null })
-revisionSlider.addEventListener('input', () => { void loadRevision(Number(revisionSlider.value)) })
+revisionSlider.addEventListener('input', () => {
+  if (state.timesliderPlayback) stopTimesliderPlayback()
+  void loadRevision(Number(revisionSlider.value))
+})
+
+let savedRevisions = new Set()
+
+function timesliderUrl(revision) {
+  const query = new URLSearchParams({pad: state.padId, view: 'timeslider', rev: String(revision)})
+  return `/#${query}`
+}
+
+async function openTimeslider(revision = null, {pushHistory = true} = {}) {
+  const response = await request(padUrl('/timeslider'))
+  savedRevisions = new Set(response.savedRevisions)
+  state.timesliderRevisions = response.authors
+  revisionSlider.min = '0'
+  revisionSlider.max = String(Math.max(0, response.revision))
+  revisionSlider.value = String(Math.min(revision ?? response.revision, response.revision))
+  setHidden($('#pad-toolbar'), true)
+  setHidden($('#pad-live-view'), true)
+  setHidden(chatToggle, true)
+  setHidden(chatPanel, true)
+  setHidden(historyPanel, false)
+  setHidden(exportPanel, true)
+  setHidden(settingsPanel, true)
+  setHidden(sharePanel, true)
+  setHidden(usersPanel, true)
+  state.historyRevision = null
+  updateTimesliderMarkers()
+  await loadRevision(Number(revisionSlider.value))
+  setWindowTitle(`${state.padId} · Timeslider · Etherpad`)
+  const url = timesliderUrl(revisionSlider.value)
+  const current = new URLSearchParams(location.hash.slice(1))
+  if (pushHistory && current.get('view') !== 'timeslider') {
+    history.pushState({etherpadPadId: state.padId, etherpadView: 'timeslider'}, '', url)
+  } else {
+    history.replaceState({etherpadPadId: state.padId, etherpadView: 'timeslider'}, '', url)
+  }
+}
+
+function updateTimesliderMarkers() {
+  const markers = $('#timeslider-markers')
+  markers.replaceChildren()
+  const maximum = Number(revisionSlider.max)
+  for (const revision of savedRevisions) {
+    const marker = document.createElement('button')
+    marker.type = 'button'
+    marker.className = 'saved-revision-marker'
+    marker.style.left = `${maximum > 0 ? revision / maximum * 100 : 0}%`
+    marker.setAttribute('aria-label', `打开已保存修订 ${revision}`)
+    marker.addEventListener('click', () => {
+      stopTimesliderPlayback()
+      revisionSlider.value = String(revision)
+      void loadRevision(revision)
+    })
+    markers.append(marker)
+  }
+}
+
+function stopTimesliderPlayback() {
+  clearTimeout(state.timesliderPlaybackTimer)
+  state.timesliderPlaybackTimer = null
+  state.timesliderPlayback = null
+  $('#timeslider-play').textContent = '▶'
+  $('#timeslider-play').setAttribute('aria-label', '播放修订')
+}
+
+function stepTimeslider(direction) {
+  stopTimesliderPlayback()
+  const next = Math.min(Number(revisionSlider.max), Math.max(Number(revisionSlider.min), Number(revisionSlider.value) + direction))
+  revisionSlider.value = String(next)
+  void loadRevision(next)
+}
+
+function playTimeslider() {
+  if (state.timesliderPlayback) {
+    stopTimesliderPlayback()
+    return
+  }
+  const last = Number(revisionSlider.max)
+  const current = Number(revisionSlider.value)
+  if (last === 0) return
+  const playback = Symbol()
+  state.timesliderPlayback = playback
+  $('#timeslider-play').textContent = 'Ⅱ'
+  $('#timeslider-play').setAttribute('aria-label', '暂停修订播放')
+  const advance = async (revision) => {
+    revisionSlider.value = String(revision)
+    const loaded = await loadRevision(revision)
+    if (state.timesliderPlayback !== playback) return
+    if (!loaded || revision === last) return stopTimesliderPlayback()
+    const timestamp = state.timesliderRevisions[revision]?.timestamp
+    const nextTimestamp = state.timesliderRevisions[revision + 1]?.timestamp
+    const gap = Math.max(80, Math.min(1500, (nextTimestamp ?? 0) - (timestamp ?? 0)))
+    const speed = $('#timeslider-speed').value
+    state.timesliderPlaybackTimer = setTimeout(() => advance(revision + 1), speed === 'realtime' ? gap : Number(speed))
+  }
+  void advance(current === last ? 0 : current + 1)
+}
+
+$('#timeslider-play').addEventListener('click', playTimeslider)
+$('#timeslider-back').addEventListener('click', () => stepTimeslider(-1))
+$('#timeslider-forward').addEventListener('click', () => stepTimeslider(1))
+function returnToLivePad({updateUrl = true} = {}) {
+  stopTimesliderPlayback()
+  state.historyRequest++
+  setHidden(exportPanel, true)
+  setHidden(historyPanel, true)
+  setHidden($('#pad-toolbar'), false)
+  setHidden($('#pad-live-view'), false)
+  setHidden(chatToggle, state.readOnlyId != null || readUserSettings().showChat === false || state.chatAndUsersPinned)
+  setHidden(chatPanel, !state.chatOpen || (chatToggle.hidden && !state.chatAndUsersPinned))
+  setHidden(usersPanel, !state.chatAndUsersPinned && !state.usersOpen)
+  state.historyRevision = null
+  updateRevisionSlider(state.revisionCount)
+  setWindowTitle(`${state.padId} · Etherpad`)
+  if (updateUrl) history.replaceState({etherpadPadId: state.padId, etherpadView: 'live'}, '', `/#pad=${encodeURIComponent(state.padId)}`)
+}
+$('#timeslider-return-live').addEventListener('click', () => {
+  returnToLivePad()
+})
+$('#timeslider-show-authors').addEventListener('change', (event) => {
+  revisionPreview.classList.toggle('author-colors-off', !event.currentTarget.checked)
+})
 
 async function loadRevision(revision) {
   const requestId = ++state.historyRequest
   state.historyRevision = revision
-  restoreButton.disabled = false
   revisionLabel.textContent = `正在加载第 ${revision + 1} 个版本…`
   try {
-    const value = await request(padUrl(`/revisions/${revision}`))
-    if (requestId !== state.historyRequest) return
-    revisionPreview.innerHTML = value.html
-    revisionLabel.textContent = `第 ${revision + 1} 个版本 / 共 ${state.revisionCount}`
+    const value = await request(padUrl(`/revisions/${revision}?authors=1`))
+    if (requestId !== state.historyRequest) return false
+    revisionPreview.innerHTML = authorAwareHtml(value)
+    updateLineNumbers(value.text.replace(/\n$/, '').split('\n').length, $('#timeslider-line-numbers'))
+    $('#timeslider-revision-title').textContent = `${state.padId} · ${value.timestamp ? new Date(value.timestamp).toLocaleString() : `修订 ${revision + 1}`}`
+    $('#timeslider-authors').textContent = value.author || '未知作者'
+    revisionLabel.textContent = `修订 ${revision + 1} / 共 ${Number(revisionSlider.max) + 1}`
+    const query = new URLSearchParams({pad: state.padId, view: 'timeslider', rev: String(revision)})
+    if (!historyPanel.hidden && new URLSearchParams(location.hash.slice(1)).get('view') === 'timeslider') {
+      history.replaceState({etherpadPadId: state.padId, etherpadView: 'timeslider'}, '', `/#${query}`)
+    }
+    return true
   } catch (error) {
+    if (requestId !== state.historyRequest) return false
     revisionLabel.textContent = `读取历史版本失败：${error.message}`
+    return false
   }
 }
 
-restoreButton.addEventListener('click', async () => {
-  if (state.historyRevision == null) return
-  try {
-    await finishSaving()
-    await request(padUrl('/restore'), {method: 'POST', body: JSON.stringify({revision: state.historyRevision, ...identity()})})
-    historyPanel.hidden = true
-    state.historyRevision = null
-    await refreshPad()
-  } catch (error) {
-    revisionLabel.textContent = `恢复失败：${error.message}`
+function restorePadViewFromUrl() {
+  if (!state.padId) return
+  const route = new URLSearchParams(location.hash.slice(1))
+  if (route.get('pad') !== state.padId) return
+  if (route.get('view') === 'timeslider') {
+    const revision = Number(route.get('rev'))
+    if (historyPanel.hidden) void openTimeslider(revision, {pushHistory: false}).catch(showPadError)
+    else if (Number.isSafeInteger(revision)) {
+      revisionSlider.value = String(Math.min(revision, Number(revisionSlider.max)))
+      void loadRevision(Number(revisionSlider.value))
+    }
+  } else if (!historyPanel.hidden) {
+    returnToLivePad({updateUrl: false})
   }
-})
+}
+window.addEventListener('popstate', restorePadViewFromUrl)
+window.addEventListener('hashchange', restorePadViewFromUrl)
 
-async function showExport(format) {
-  await finishSaving()
-  const response = await request(padUrl(`/export/${format}`))
+async function showExport(format, revision = null) {
+  if (revision == null) await finishSaving()
+  const query = revision == null ? '' : `?revision=${encodeURIComponent(revision)}`
+  const response = await request(padUrl(`/export/${format}${query}`))
   state.export = {format, content: response}
-  exportTitle.textContent = format === 'html' ? 'HTML 导出预览' : '纯文本导出预览'
+  exportTitle.textContent = format === 'html' ? 'HTML 导出' : '纯文本导出'
   exportPreview.textContent = response
+  setHidden(exportPreview, false)
   exportStatus.textContent = ''
-  exportPanel.hidden = false
-  historyPanel.hidden = true
+  setHidden(downloadButton, false)
+  setHidden(exportActions, true)
+  setHidden(exportPanel, false)
 }
-for (const [format, selector] of [['html', '#export-html'], ['text', '#export-text']]) {
-  $(selector).addEventListener('click', () => {
-    showExport(format).catch((error) => { syncStatus.textContent = `导出失败：${error.message}` })
-  })
-}
-$('#close-export').addEventListener('click', () => { exportPanel.hidden = true; state.export = null })
+$('#export-html').addEventListener('click', () => showExport('html').catch(showPadError))
+$('#export-text').addEventListener('click', () => showExport('text').catch(showPadError))
+$('#timeslider-export-html').addEventListener('click', () => showExport('html', Number(revisionSlider.value)).catch(showPadError))
+$('#timeslider-export-text').addEventListener('click', () => showExport('text', Number(revisionSlider.value)).catch(showPadError))
+$('#close-export').addEventListener('click', () => {
+  setHidden(exportPanel, true)
+  setHidden(exportPreview, true)
+  setHidden(downloadButton, true)
+  setHidden(exportActions, false)
+  state.export = null
+})
 downloadButton.addEventListener('click', async () => {
   if (!state.export) return
   const {format, content} = state.export
@@ -442,6 +1181,164 @@ downloadButton.addEventListener('click', async () => {
     if (error.name !== 'AbortError') exportStatus.textContent = `导出失败：${error.message}`
   }
 })
+
+importFile.addEventListener('change', () => { importFileButton.disabled = !importFile.files?.length })
+importFileButton.addEventListener('click', async () => {
+  const file = importFile.files?.[0]
+  if (!file) return
+  try {
+    if (file.size > 1_000_000) throw new Error('文件超过 1 MB')
+    const content = await file.text()
+    const format = /\.html?$/i.test(file.name) || file.type === 'text/html' ? 'html' : 'text'
+    const result = await request(padUrl('/import'), {method: 'POST', body: JSON.stringify({content, format, ...identity()})})
+    editor.innerHTML = result.html
+    state.baseRevision = result.revisionCount - 1
+    state.observedRevision = state.baseRevision
+    state.pendingRemote = null
+    state.dirty = false
+    updateRevisionSlider(result.revisionCount)
+    updateLineNumbers()
+    exportStatus.textContent = `已导入 ${file.name}`
+    importFile.value = ''
+    importFileButton.disabled = true
+  } catch (error) {
+    exportStatus.textContent = `导入失败：${error.message}`
+  }
+})
+
+for (const [buttonId, panel] of [
+  ['open-import-export', exportPanel],
+  ['open-settings', settingsPanel],
+  ['open-share', sharePanel],
+  ['open-users', usersPanel],
+]) {
+  $(`#${buttonId}`).addEventListener('click', async () => {
+    for (const candidate of [exportPanel, settingsPanel, sharePanel, usersPanel]) setHidden(candidate, candidate !== panel)
+    if (panel === exportPanel) {
+      setHidden(exportActions, false)
+      setHidden(exportPreview, true)
+      setHidden(downloadButton, true)
+    } else if (panel === settingsPanel) {
+      try { await loadSettings() } catch (error) { showAppError(error) }
+    } else if (panel === sharePanel) {
+      try { await loadShare() } catch (error) { showAppError(error) }
+    } else if (panel === usersPanel) {
+      state.usersOpen = true
+      try { await refreshParticipants() } catch (error) { showAppError(error) }
+    }
+  })
+}
+
+for (const [buttonId, panel] of [
+  ['close-export', exportPanel],
+  ['close-settings', settingsPanel],
+  ['close-share', sharePanel],
+  ['close-users', usersPanel],
+]) $(`#${buttonId}`).addEventListener('click', () => {
+  if (panel === usersPanel) state.usersOpen = false
+  setHidden(panel, true)
+})
+
+chatToggle.addEventListener('click', () => {
+  state.chatOpen = !state.chatOpen
+  setHidden(chatPanel, !state.chatOpen)
+  chatToggle.setAttribute('aria-expanded', String(state.chatOpen))
+  chatToggle.setAttribute('aria-label', state.chatOpen ? '关闭聊天' : '打开聊天')
+})
+$('#close-chat').addEventListener('click', () => {
+  state.chatOpen = false
+  setHidden(chatPanel, true)
+  chatToggle.setAttribute('aria-expanded', 'false')
+  chatToggle.setAttribute('aria-label', '打开聊天')
+})
+
+async function loadShare() {
+  const {readOnlyId} = await request(padUrl('/share'))
+  state.shareReadOnlyId = readOnlyId
+  const editable = `${location.origin}/#pad=${encodeURIComponent(state.padId)}`
+  const readonly = `${location.origin}/read-only/${encodeURIComponent(readOnlyId)}`
+  const url = $('#share-readonly').checked ? readonly : editable
+  $('#share-link').value = url
+  $('#share-embed').value = `<iframe name="embed_readwrite" src="${url}" width="100%" height="400" frameborder="0"></iframe>`
+}
+
+async function copyValue(selector) {
+  try {
+    await navigator.clipboard.writeText($(selector).value)
+    appError.textContent = '已复制到剪贴板'
+    setHidden(appError, false)
+    setTimeout(() => setHidden(appError, true), 1800)
+  } catch {
+    $(selector).focus()
+    $(selector).select()
+  }
+}
+
+$('#share-readonly').addEventListener('change', () => { void loadShare().catch(showAppError) })
+$('#copy-share-link').addEventListener('click', () => { void copyValue('#share-link') })
+$('#copy-share-embed').addEventListener('click', () => { void copyValue('#share-embed') })
+
+$('#copy-deletion-token').addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText($('#deletion-token-value').value)
+    $('#deletion-token-copy-status').textContent = '已复制'
+  } catch {
+    $('#deletion-token-value').focus()
+    $('#deletion-token-value').select()
+    $('#deletion-token-copy-status').textContent = '请手动选择并复制'
+  }
+})
+$('#deletion-token-ack').addEventListener('click', () => {
+  localStorage.setItem(`etherpad.deletion-token-shown.${state.padId}`, '1')
+  setHidden($('#deletion-token-modal'), true)
+})
+
+$('#delete-pad').addEventListener('click', () => {
+  $('#delete-confirm-title').textContent = '删除此 Pad？'
+  setHidden($('#delete-token-entry-label'), true)
+  $('#delete-token-entry').value = ''
+  $('#delete-pad-error').textContent = ''
+  setHidden($('#delete-confirm-modal'), false)
+})
+$('#delete-pad-with-token').addEventListener('click', () => {
+  $('#delete-confirm-title').textContent = '使用删除令牌删除此 Pad？'
+  setHidden($('#delete-token-entry-label'), false)
+  $('#delete-token-entry').value = state.deletionToken || ''
+  $('#delete-pad-error').textContent = ''
+  setHidden($('#delete-confirm-modal'), false)
+})
+$('#cancel-delete-pad').addEventListener('click', () => { setHidden($('#delete-confirm-modal'), true) })
+$('#confirm-delete-pad').addEventListener('click', async () => {
+  const token = $('#delete-token-entry-label').hidden ? null : $('#delete-token-entry').value
+  try {
+    await request(padUrl('/delete'), {
+      method: token ? 'POST' : 'DELETE',
+      body: JSON.stringify({...identity(), ...(token ? {token} : {})}),
+    })
+    clearInterval(state.presenceTimer)
+    state.updatesController?.abort()
+    state.padId = null
+    setHidden($('#delete-confirm-modal'), true)
+    setHidden(editorPanel, true)
+    setHidden(homePanel, false)
+    renderRecentPads()
+    history.replaceState(null, '', '/')
+  } catch (error) { $('#delete-pad-error').textContent = error.message }
+})
+
+$('#save-revision').addEventListener('click', async () => {
+  try {
+    await finishSaving()
+    const result = await request(padUrl('/saved-revisions'), {
+      method: 'POST',
+      body: JSON.stringify({revision: state.baseRevision, ...identity()}),
+    })
+    if (!result.saved) throw new Error('这个修订已经保存')
+    await openTimeslider(state.baseRevision)
+  } catch (error) { showPadError(error) }
+})
+
+bindSettingsForm()
 
 $('#chat-form').addEventListener('submit', async (event) => {
   event.preventDefault()
@@ -460,9 +1357,9 @@ $('#chat-form').addEventListener('submit', async (event) => {
 $('#open-second-window').addEventListener('click', async () => {
   try {
     const {open} = await import('acde:open')
-    await open('etherpad', {kind: 'open-pad', padId: state.padId}, {newWindow: true})
+    await open('etherpad', {kind: 'open-pad', padId: state.padId, readOnlyId: state.readOnlyId}, {newWindow: true})
   } catch (error) {
-    syncStatus.textContent = '请在 Dopame OS 桌面打开第二个窗口。'
+  setSyncStatus('error', '请在 Dopame OS 桌面打开第二个窗口。')
     console.warn('Could not open another Etherpad window:', error.message)
   }
 })
@@ -495,7 +1392,7 @@ function renderRecentPads() {
     item.append(button)
     list.append(item)
   }
-  $('#recent-pads').hidden = list.childElementCount === 0
+  setHidden($('#recent-pads'), list.childElementCount === 0)
 }
 
 function showPadError(error) {
@@ -509,20 +1406,44 @@ function setWindowTitle(title) {
   windowApi?.setTitle(title)
 }
 
+function setSyncStatus(status, message) {
+  syncStatus.textContent = message
+  syncStatus.dataset.state = status
+  syncStatus.classList.toggle('is-error', status === 'error')
+}
+
 import('acde:window').then(({window: self}) => {
   windowApi = self
   self.on('request', (request) => {
-    if (request?.kind === 'open-pad' && typeof request.padId === 'string') openPad(request.padId).catch(showPadError)
+    if (request?.kind === 'open-pad' && typeof request.padId === 'string') {
+      openPad(request.padId, {readOnlyId: request.readOnlyId || null}).catch(showPadError)
+    }
   })
   self.on('beforeclose', async () => {
     try { await finishSaving() }
     catch (error) { showPadError(error); return false }
     state.updatesController?.abort()
     state.updatesController = null
+    clearInterval(state.presenceTimer)
+    if (state.padId && !state.readOnlyId) {
+      void request(padUrl('/presence'), {method: 'DELETE', body: JSON.stringify({mapper: authorMapper})}).catch(() => {})
+    }
     return true
   })
 }).catch((error) => console.error('Dopame window request bridge unavailable', error))
 
 renderRecentPads()
-const initialPad = new URLSearchParams(location.hash.slice(1)).get('pad')
-if (initialPad) openPad(initialPad).catch(showPadError)
+const initialPath = new URLSearchParams(location.hash.slice(1))
+const embeddedPad = document.body.dataset.padId
+const initialPad = initialPath.get('pad') || embeddedPad
+const initialReadOnlyId = initialPath.get('readonly') || document.body.dataset.readOnlyId || null
+if (initialPad) {
+  openPad(initialPad, {readOnlyId: initialReadOnlyId})
+    .then(() => {
+      if (initialPath.get('view') === 'timeslider' && !state.readOnlyId) {
+        const revision = Number(initialPath.get('rev'))
+        void openTimeslider(Number.isSafeInteger(revision) ? revision : null, {pushHistory: false}).catch(showPadError)
+      }
+    })
+    .catch(showPadError)
+}

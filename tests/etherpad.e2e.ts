@@ -7,13 +7,73 @@ test('creates, formats, replays and exports a pad', {timeout: 180000}, async ({a
   const window = app!
   const padId = `e2e-${Date.now().toString(36)}`
   await expect(window.getByRole('button', {name: '新建 Pad'})).toBeEnabled({timeout: 90000})
+  await expect(window.locator('style.etherpad-app-styles-runtime')).toHaveCount(1)
+  const stylesheetState = await window.locator('body').evaluate((body) => ({
+    sourceStyles: body.ownerDocument.getElementsByClassName('etherpad-app-styles').length,
+    runtimeStyles: body.ownerDocument.getElementsByClassName('etherpad-app-styles-runtime').length,
+  }))
+  assert.deepEqual(stylesheetState, {sourceStyles: 0, runtimeStyles: 1})
+  const iconFont = await window.locator('body').evaluate(async () => {
+    const response = await fetch('/etherpad-icons.woff2')
+    return {status: response.status, size: (await response.arrayBuffer()).byteLength}
+  })
+  assert.equal(iconFont.status, 200)
+  assert.ok(iconFont.size > 0)
+  await window.addInitScript(`(() => {
+    const innerText = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'innerText')
+    Object.defineProperty(HTMLElement.prototype, 'innerText', {
+      ...innerText,
+      get() {
+        if (this.id === 'editor' || this.id === 'revision-preview') {
+          throw new Error('Etherpad line numbers must not require layout')
+        }
+        return innerText.get.call(this)
+      },
+    })
+    const originalFetch = window.fetch.bind(window)
+    window.etherpadHistoryActiveRequests = 0
+    window.etherpadHistoryMaxActiveRequests = 0
+    window.fetch = async (...args) => {
+      const url = new URL(args[0].toString(), location.href)
+      if (!/\\/dopame\\/api\\/pads\\/[^/]+\\/revisions\\/\\d+$/.test(url.pathname)) return originalFetch(...args)
+      window.etherpadHistoryActiveRequests++
+      window.etherpadHistoryMaxActiveRequests = Math.max(
+        window.etherpadHistoryMaxActiveRequests,
+        window.etherpadHistoryActiveRequests,
+      )
+      await new Promise((resolve) => setTimeout(resolve, 350))
+      try { return await originalFetch(...args) }
+      finally { window.etherpadHistoryActiveRequests-- }
+    }
+  })()`)
+  await window.reload()
+  await expect(window.getByRole('button', {name: '新建 Pad'})).toBeEnabled({timeout: 90000})
   await window.getByLabel('Pad 名称').fill(padId)
   await window.getByRole('button', {name: '新建 Pad'}).click()
   await expect(window.getByRole('heading', {name: padId})).toBeVisible()
+  await expect(window.getByRole('heading', {name: '保存 Pad 删除令牌'})).toBeVisible()
+  await window.getByRole('button', {name: '我已保存'}).click()
+  await expect(window.locator('#deletion-token-modal')).toBeHidden()
   const editor = window.locator('#editor')
+  for (const name of ['下划线', '删除线', '有序列表', '减少缩进', '撤销', '重做', '清除作者颜色', '打开历史版本', '保存修订', '设置', '分享', '参与者', '导入/导出']) {
+    await expect(window.getByRole('button', {name})).toBeVisible()
+  }
+  await expect(window.locator('#line-numbers li').first()).toHaveText('1')
+  await expect(window.getByRole('button', {name: '打开聊天'})).toBeVisible()
+  await expect(window.locator('#chat-panel')).toBeHidden()
+
   await editor.click()
   await window.keyboard.type('First revision')
   await expect(window.locator('#sync-status')).toHaveAttribute('data-state', 'ready')
+  await expect(window.locator('#revision-slider')).toHaveAttribute('max', '1')
+  await expect(editor).toHaveText('First revision')
+
+  await window.route(`/dopame/api/pads/${encodeURIComponent(padId)}`, {abort: true}, {method: 'PUT', times: 1})
+  await editor.click()
+  await window.keyboard.type(' retry')
+  await expect(window.locator('#sync-status')).toHaveAttribute('data-state', 'ready')
+  await expect(window.locator('#revision-slider')).toHaveAttribute('max', '2')
+  await expect(editor).toHaveText('First revision retry')
 
   await editor.evaluate((area) => {
     const selection = getSelection()!
@@ -23,7 +83,7 @@ test('creates, formats, replays and exports a pad', {timeout: 180000}, async ({a
     selection.addRange(range)
   })
   await window.getByRole('button', {name: '加粗'}).click()
-  await expect(editor.locator('strong')).toHaveText('First revision')
+  await expect(editor.locator('strong')).toHaveText('First revision retry')
   await editor.evaluate((area) => {
     const selection = getSelection()!
     const range = document.createRange()
@@ -32,12 +92,33 @@ test('creates, formats, replays and exports a pad', {timeout: 180000}, async ({a
     selection.addRange(range)
   })
   await window.getByRole('button', {name: '无序列表'}).click()
-  await expect(editor.locator('ul li')).toContainText('First revision')
+  await expect(editor.locator('ul li')).toContainText('First revision retry')
+  await expect(window.locator('#line-numbers li')).toHaveCount(1)
   await expect(window.locator('#sync-status')).toHaveAttribute('data-state', 'ready')
 
-  await window.getByRole('button', {name: '历史回放'}).click()
+  await window.getByRole('button', {name: '撤销'}).click()
+  await expect(editor.locator('ul')).toHaveCount(0)
+  await expect(editor.locator('strong')).toHaveText('First revision retry')
+  await window.getByRole('button', {name: '重做'}).click()
+  await expect(editor.locator('ul li strong')).toHaveText('First revision retry')
+
+  await window.getByRole('button', {name: /聊天/}).click()
+  await expect(window.locator('#chat-panel')).toBeVisible()
+  await window.getByRole('button', {name: '收起聊天'}).click()
+  await expect(window.locator('#chat-panel')).toBeHidden()
+
+  await window.getByRole('button', {name: '保存修订'}).click()
+  await expect(window.locator('#timeslider-return-live')).toBeVisible()
   const slider = window.locator('#revision-slider')
   await expect(window.locator('#revision-preview')).toContainText('First revision')
+  await expect(window.locator('#revision-label')).toHaveText(/修订 \d+ \/ 共 \d+/)
+  await expect(window.locator('#revision-preview style')).toHaveCount(0)
+  const authorMark = window.locator('#revision-preview .author-mark').first()
+  await expect(authorMark).toBeVisible()
+  await expect(authorMark).toHaveAttribute('style', /--author-color:/)
+  await window.locator('#timeslider-show-authors').uncheck()
+  await expect(authorMark).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+  await window.locator('#timeslider-show-authors').check()
   await slider.focus()
   await slider.evaluate((control) => {
     const slider = control as HTMLInputElement
@@ -45,19 +126,44 @@ test('creates, formats, replays and exports a pad', {timeout: 180000}, async ({a
     slider.dispatchEvent(new Event('input', {bubbles: true}))
   })
   await expect(window.locator('#revision-preview')).not.toContainText('First revision')
-  await window.locator('#close-history').click()
+  await expect.poll(async () => window.locator('body').evaluate((body) => (body.ownerDocument.defaultView as Window & {etherpadHistoryActiveRequests: number}).etherpadHistoryActiveRequests)).toBe(0)
+  await expect(window.locator('#timeslider-play')).toBeVisible()
+  await window.locator('#timeslider-speed').selectOption('1000')
+  await window.getByRole('button', {name: '播放修订'}).click()
+  await expect(window.getByRole('button', {name: '暂停修订播放'})).toBeVisible()
+  const lastRevision = Number(await slider.evaluate((control) => (control as HTMLInputElement).max))
+  await expect.poll(async () => slider.evaluate((control) => Number((control as HTMLInputElement).value)), {timeout: 30000}).toBe(lastRevision)
+  await expect.poll(async () => window.locator('body').evaluate((body) => (body.ownerDocument.defaultView as Window & {etherpadHistoryActiveRequests: number}).etherpadHistoryActiveRequests)).toBe(0)
+  const maxConcurrentHistoryRequests = await window.locator('body').evaluate((body) => (body.ownerDocument.defaultView as Window & {etherpadHistoryMaxActiveRequests: number}).etherpadHistoryMaxActiveRequests)
+  assert.equal(maxConcurrentHistoryRequests, 1)
+  await expect(window.getByRole('button', {name: '播放修订'})).toBeVisible()
+  await window.getByRole('button', {name: '播放修订'}).click()
+  await expect(window.locator('#revision-label')).toHaveText(`修订 1 / 共 ${lastRevision + 1}`)
+  await window.getByRole('button', {name: '暂停修订播放'}).click()
+  await window.getByRole('button', {name: '返回实时 Pad'}).click()
+  await expect(window.locator('#editor')).toBeVisible()
 
+  await window.getByRole('button', {name: '导入/导出'}).click()
   for (const [label, extension, pattern] of [
-    ['导出 HTML', 'html', /<strong>First revision<\/strong>/],
+    ['导出 HTML', 'html', /First revision retry/],
     ['导出纯文本', 'txt', /First revision/],
   ] as const) {
     await window.getByRole('button', {name: label}).click()
-    await expect(window.locator('#export-preview')).toHaveText(pattern)
+    const preview = window.locator('#export-preview')
+    const expectedText = label === '导出 HTML' ? 'First revision retry' : 'First revision'
+    assert.equal(await preview.evaluate((element, text) => element.textContent?.includes(text), expectedText), true)
+    if (label === '导出 HTML') {
+      assert.equal(await preview.evaluate((element) => element.textContent?.includes('<strong>')), true)
+    }
     const target = join(home, `${padId}.${extension}`)
     await acde.chooseSaveFile(target)
     await window.getByRole('button', {name: '下载文件'}).click()
     await expect.poll(async () => readFile(target, 'utf8').catch(() => '')).toMatch(pattern)
+    if (label === '导出 HTML') {
+      await expect.poll(async () => readFile(target, 'utf8').catch(() => '')).toMatch(/<strong>[\s\S]*?First revision retry[\s\S]*?<\/strong>/)
+    }
     await window.locator('#close-export').click()
+    if (label === '导出 HTML') await window.getByRole('button', {name: '导入/导出'}).click()
   }
 
   const collaboration = await editor.evaluate(async (editor, {padId, revisionCount}) => {
@@ -179,4 +285,56 @@ test('creates, formats, replays and exports a pad', {timeout: 180000}, async ({a
 
   assert.match(concurrentEdits, /Local concurrent edit/)
   assert.match(concurrentEdits, /Remote concurrent edit/)
+
+  const updatesUrl = `/dopame/api/pads/${encodeURIComponent(padId)}/updates*`
+  await window.route(updatesUrl, {status: 204}, {method: 'GET', times: 1})
+  await window.route(updatesUrl, {abort: true}, {method: 'GET', times: 1})
+  await editor.evaluate(async (_editor, id) => {
+    const response = await fetch(`/dopame/api/pads/${encodeURIComponent(id)}/chat`, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({text: 'Reconnect after the other window closes', mapper: `e2e-reconnect-${id}`, name: 'E2E reconnect'}),
+    })
+    if (!response.ok) throw new Error(`Reconnect trigger failed with HTTP ${response.status}`)
+  }, padId)
+  await expect(window.locator('#sync-status')).toHaveAttribute('data-state', 'error')
+  await expect(window.locator('#sync-status')).toHaveAttribute('data-state', 'ready')
+
+  await window.getByRole('button', {name: '设置'}).click()
+  await expect(window.getByRole('heading', {name: '用户设置'})).toBeVisible()
+  await expect(window.getByRole('heading', {name: 'Pad 设置'})).toBeVisible()
+  await window.locator('#setting-line-numbers').uncheck()
+  await expect(window.locator('#line-numbers')).toBeHidden()
+  await window.locator('#setting-line-numbers').check()
+  await expect(window.locator('#line-numbers')).toBeVisible()
+  await window.locator('#pad-setting-author-colors').check()
+  await window.getByRole('button', {name: '关闭设置'}).click()
+  await window.getByRole('button', {name: '分享'}).click()
+  await expect(window.getByRole('heading', {name: '分享此 Pad'})).toBeVisible()
+  await expect(window.locator('#share-link')).toHaveValue(/#pad=/)
+  await window.locator('#share-readonly').check()
+  await expect(window.locator('#share-link')).toHaveValue(/\/read-only\//)
+  await expect(window.locator('#share-embed')).toHaveValue(/read-only/)
+  await window.getByRole('button', {name: '关闭分享'}).click()
+  await window.getByRole('button', {name: '设置'}).click()
+  await window.locator('#setting-sticky-chat').check()
+  await expect(window.locator('#chat-panel')).toBeVisible()
+  await expect(window.locator('#chat-toggle')).toBeVisible()
+  await window.getByRole('button', {name: '关闭设置'}).click()
+  await window.getByRole('button', {name: '返回首页'}).click()
+  await window.getByRole('button', {name: padId}).click()
+  await expect(window.getByRole('heading', {name: padId})).toBeVisible()
+  const reopenedChatState = await window.locator('body').evaluate(() => ({
+    chatHidden: document.querySelector('#chat-panel')?.hasAttribute('hidden'),
+    chatOpen: document.querySelector('#chat-toggle')?.getAttribute('aria-expanded'),
+    settings: localStorage.getItem('etherpad.user-settings'),
+  }))
+  assert.equal(reopenedChatState.chatHidden, false, JSON.stringify(reopenedChatState))
+  await expect(window.locator('#chat-panel')).toBeVisible()
+  await window.getByRole('button', {name: '设置'}).click()
+  await window.locator('#setting-chat-users').check()
+  await expect(window.locator('#editor-panel')).toHaveClass(/chat-and-users/)
+  await expect(window.locator('#users-panel')).toBeVisible()
+  await expect(window.locator('#chat-panel')).toBeVisible()
+  await expect(window.locator('#chat-toggle')).toBeHidden()
 })
