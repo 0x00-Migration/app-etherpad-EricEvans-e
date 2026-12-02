@@ -1,19 +1,36 @@
-# Star Hunter 比赛规则与 Etherpad 迁移索引
+# Star Hunter 赛事与 Etherpad 迁移索引
 
-核对日期为 2026-12-02。此页记录本项目实施和验收必须遵循的官方要求。赛事官方页面与推荐项目清单为准。
+核对日期为 2026-12-02。实施与验收以赛事官网、推荐项目清单及选手指南的当前内容为准。规则摘要用于快速查找，来源页面保留完整上下文。
 
-## 官方来源
+## 官方文档与教程
 
-- [Star Hunter 赛事说明](https://0x00.community/zh-CN/events/star-hunter/)
-- [Star Hunter 推荐项目清单](https://0x00.community/zh-CN/events/star-hunter/projects/)
-- [选手指南](https://0x00.community/zh-CN/events/star-hunter/guide/)
-- 用户提供的本地流程副本：`E:\Users\Eric\Desktop\0x00\competition\流程.md`
+### 赛事与项目
 
-已直接访问赛事页、推荐项目清单与选手指南。指南要求使用个人 GitHub 账号；每个认领项目由 `0x00-Migration` 创建独立公开仓库。改造放在适配层和 `patches/`，不直接改写 upstream 子模块；README 说明来源、版本、许可证、服务通信和每项核心功能验收步骤。每次 push 会运行 acdev 检查与构建，但最终验收以截止时 `main` 上的源码为准。
+- [Star Hunter 赛事说明](https://0x00.community/zh-CN/events/star-hunter/)。赛事范围、日程、报名、干净环境验收、计分、奖项和提交规则。
+- [推荐项目清单](https://0x00.community/zh-CN/events/star-hunter/projects/)。难度评分、“迁移前先读”、逐项目核心验收功能。Etherpad 卡片位于页面项目 id `etherpad`，可直接跳转到该项目卡片。
+- [选手指南](https://0x00.community/zh-CN/events/star-hunter/guide/)。领取 GitHub 仓库、安装 acdev、迁移目录结构、README 模板和提交步骤。
+- [0x00 文档首页](https://0x00.community/zh-CN/docs/)。社区文档导航。
+- [acdev 官方项目说明](https://0x00.community/zh-CN/projects/acdev/)。指向开发套件源码仓库。
+- [acdev 源码与说明](https://github.com/0x00-Community/acdev)。项目 README 链接到 docs.dopame.ai 的完整 CLI 和 API 文档。
 
-## Etherpad 项目卡片
+### Dopame 开发文档
 
-官方推荐清单将 Etherpad 列为 A 档，项目分 30 分，记录为约 18,641 GitHub stars、Apache-2.0。迁移成功的核心功能清单为：
+- [Dopame Developer Docs](https://docs.dopame.ai/zh/)。开发工具与运行时文档入口。
+- [Backend](https://docs.dopame.ai/guide/backend.md)。后端入口、同源请求、Unix socket、Bun/Node 运行时、进程生命周期与打包。
+- [项目配置](https://docs.dopame.ai/reference/config.md)。配置字段及 backend/public 的范围。
+- [Files and folders](https://docs.dopame.ai/guide/files.md)。应用私有数据、文件选择器和数据持久化。
+- [Assets and icons](https://docs.dopame.ai/guide/assets.md)。`public/` 静态文件和图标的打包方式。
+- [Web compatibility](https://docs.dopame.ai/reference/web.md)。DOM、iframe、网络和运行时 API 支持情况。
+- [Testing](https://docs.dopame.ai/guide/testing.md)。acdev/test、多窗口或桌面测试、控件语义、截图与文件选择器验证。
+- [acdev VM](https://docs.dopame.ai/guide/dev.md)。本地开发会话、Dopame 桌面和虚拟机运行方式。
+
+## Etherpad 官方项目卡片
+
+- 项目：[ether/etherpad](https://github.com/ether/etherpad)。官网记录 18,641 stars、Apache-2.0。
+- 档位为 A，项目基础分 30。卡片难度细项为后端形态 2、数据层 0、外部程序 0、进程与实时 2、页面 2、界面 0、功能改造 0、规模 1，合计 7，按官网规则落在 A 档。
+- 卡片列出的原生模块为 esbuild，迁移提示说明它是原生程序，可在构建时预先处理前端。
+
+核心功能清单逐项必须可用。
 
 1. 新建 Pad，输入文字并设置加粗、列表等格式。
 2. 两个窗口打开同一个 Pad，一边输入另一边实时出现。
@@ -21,30 +38,41 @@
 4. 导出为 HTML 和纯文本。
 5. 聊天框发的消息另一个窗口收到。
 
-卡片上的迁移提示要求先确认 iframe + `contentEditable` 能否在 Dopame 运行。核心插件可能使用字符串路径动态 `require`，运行源码树必须完整随包；esbuild 是原生程序，前端应预先构建。
+## 赛事迁移规则
 
-官方清单没有把 Etherpad 标成热身项目或不计分项目。项目分只有在干净验收环境中通过全部核心功能后才计入排名。Star 数只是入选门槛，不参与项目分。档位项目分为 A 30、B 20、C 10。加分项目分上限 20，总管能操作 +10、能调用 +15、新功能每个 +5。项目进清单后档位不再修改。
+作品需同时满足完整打包、在干净 Dopame OS 上独立运行、核心清单每项可用。评测 Agent 按清单逐项测试，工程师再人工复核，缺一项即不通过。验收环境仅额外安装卡片列明的“现场安装”服务。需要用户提供密钥的第三方服务不构成核心功能。
 
-正式赛期为 12 月 4 日至 12 月 10 日。清单在 12 月 2 日开放认领，开赛前每人同时只能认领一个项目，开赛后最多两个。清单开放后可以提前开发，这不改变项目分规则。通过验收的 A 档项目另有 200 元迁移完成奖名额，该奖励和项目排名分是不同项目。
+正式赛为 2026 年 12 月 4 日至 12 月 10 日 23:59:59。认领项目可以提前开发，12 月 10 日是提交截止，12 月 11 日至 13 日进行干净环境验收。截止时记录每个仓库 `main` 分支，并按 GitHub 推送时间确定版本。评测方从该源码重新打包，CI 状态和 Actions 中已有的安装包不能替代源码复建。正式赛期间不得在正式验收环境自测。
 
-## 迁移验收规则
+通过验收后项目基础分按 A/B/C 档计为 30/20/10。项目分还可加总管能操作、总管能调用、新功能的分数，加分项均需实际验收。每个核心项失败则项目本身不通过，不能用加分补足。
 
-- 作品必须完整打包界面、后端、运行时和所需程序，并在一台新装、干净的 Dopame OS 上独立运行。只封装远程网页不符合要求。
-- 评测 Agent 会按核心功能清单逐项验收，工程师随后逐项人工复核。任一清单项失败，作品不通过验收且没有项目分。
-- 验收环境只预装项目卡片“现场安装”栏中声明的服务。数据库和缓存必须随应用打包或使用进程内实现。验收时可联网，但依赖用户填写密钥的第三方接口不能算核心功能。
-- 验收按 12 月 4 日正式赛开始时的 Dopame OS 版本执行。正式赛期间不能使用验收环境自测。
-- 截止时固定 `main` 分支版本，并按 GitHub 推送时间核对。评测方从源码重新打包。日常 CI 状态、Actions artifact 和本机开发结果不能代替最终源码验收。
-- 上游项目迁移必须保留许可证和原作者署名，项目 README 按选手指南模板说明来源、版本、许可证、补丁用途、服务通信、五项功能操作与预期结果、AI 工具。
+领取仓库应使用个人 GitHub 账号，每个项目有独立的 `0x00-Migration` 公开仓库。README 按选手指南模板记载原项目地址、版本、许可证、变更及原因、随包与现场服务及通信、每条核心功能的操作与预期、AI 工具。保留上游 LICENSE 和署名。比赛仓库 `main` 受保护，不可 force push 或删除。
 
-## 本仓库的复现和交付依据
+## 官网“迁移前先读”要求
 
-- [README](../README.md)：源码准备、构建命令、五项人工验收步骤。
-- [Etherpad 实现架构](architecture.md)：上游版本固定、适配接口、运行时打包和自动化覆盖范围。
-- [原版界面与功能对照记录](original-etherpad-parity-notes.md)：用户反馈、截图观察、iframe 实测结果和已确认的 UI 方向。
-- [原版界面与功能对齐计划](superpowers/plans/2026-12-02-etherpad-original-parity.md)：分阶段实现与验收任务。
+Etherpad 卡片的完整提示为“编辑器是 iframe + contentEditable，先确认在 Dopame 里能输入；核心插件用字符串路径动态 require，源码树要整棵带上；esbuild 是原生程序，可以预先构建好前端。”据此需核对以下实施证据。
 
-## Dopame iframe 验证结果
+- **编辑器运行能力**。先在 Dopame 页面内检查 iframe 的 `contentWindow`、`contentDocument` 和实际输入。2026-12-02 在当前 Dopame OS 创建 `about:blank`、`srcdoc` 和同源 iframe 后，三个页面的内部文档对象均为空。上游 ACE 因而在 `frameReady()` 停在 Loading。此环境改用顶层 `contentEditable`，仍将修订、changeset、作者、历史、导出和聊天交给 Etherpad。若运行时支持发生变化，应重新运行这个输入检查。
+- **动态加载**。核心插件经字符串路径 `require`，所以仅把服务器入口打成一个 JS 文件不够。最终 Linux 包内必须存在上游完整源码树、`node_modules`、插件清单与动态运行时需要的静态文件。`scripts/prepare-etherpad.mjs` 将 `upstream/etherpad/src` 完整部署进运行时归档；生成后比对上游非依赖文件清单。
+- **esbuild**。Dopame 卡片把 esbuild 列为原生模块。构建应在 Linux x86-64 准备平台匹配的原生依赖，且在 Dopame OS 运行路径验证其加载；若前端产物可在构建阶段生成，则预构建并确认功能一致。
+- **路径与服务**。页面用同源 `/api/...` 请求，不写死主机名和端口。Dopame 后端 `listen(port)` 被运行时改写为应用私有 AF_UNIX socket，同一应用的多个窗口共享后端。服务进程间优先 AF_UNIX；只支持 TCP 的本地服务应绑定 `127.0.0.1` 并动态分配端口。
+- **文件与数据**。需要运行时按路径读取的文件必须随安装包按原相对路径提供。赛事指南写明可通过 `backend.files` 声明，保留目录结构、符号链接和执行位。许可证允许的服务随包运行，数据写入应用数据目录，随进程生命周期正常停止。禁止随包分发的服务只在卡片列为“现场安装”时按可配置地址连接。
+- **页面 API**。运行时没有可读写的 iframe 文档，`confirm()` 恒为 false，`prompt()` 恒为 null；依赖功能需换成页面内操作和对话框。外部链接交系统浏览器，分享链接等须提供应用内打开入口。页面来源是 `http://acde.local`。
+- **验收可访问性**。按钮、链接、输入、下拉、列表项和对话框使用正确原生语义和可读名字，加载、错误和完成状态写成文字。双窗口按同一用户测试，验收检查页面语义而非屏幕坐标。
 
-2026-12-02 在 Dopame OS 的原生窗口里打开上游 `/p/:pad` 页面时，原版工具栏能显示，但 ACE 正文停在 `Loading`。最小测试表明 Dopame 当前运行时创建的 iframe，其 `contentWindow` 和 `contentDocument` 均为空，包括 `about:blank`、`srcdoc` 和同源页面。上游 ACE 初始化因此在 `frameReady()` 中对空对象调用 `removeEventListener` 并失败。
+### 当前工具版本的文件打包核验
 
-本项目继续复用 Etherpad 的数据模型、历史、changeset、作者与聊天 API，在 Dopame 主文档内使用 `contentEditable` 编辑器来适配该运行时限制。编辑器和界面按原版截图对齐。实现不能以远程网页或另一套无关数据存储替代 Etherpad。
+CI 当前固定 acdev 0.1.3。该版本安装目录随附的 Backend 与 `acde.config.jsonc` 参考只列 `backend.entry`、`backend.port` 和应用的 `public`，没有说明 `backend.files`。对 acdev 0.1.3 做了最小项目检查：`acdev check` 接受 `backend.files`，但 `acdev build` 没有把该字段中的目录放入 `backend/`。因此当前 Etherpad 包把运行时归档及 UI 文件放在 `public/`，并在应用数据目录展开归档；仅配置 `backend.files` 不足以确保目录被打包。验收前仍须针对 CI 固定版本检查成品内容。
+
+当前 `public/etherpad-runtime/runtime.tar.gz` 清单比对结果为 779 个上游非依赖源码文件全部存在。运行包另有生产依赖。子模块自身保持未修改，所有 Dopame 适配放在 `adapter/`、`backend/`、`patches/`、`scripts/` 和 `src/`。
+
+## 本仓库复现与实现记录
+
+- [README](../README.md)：源码复现、构建命令和五项人工验收步骤。
+- [Etherpad 实现架构](architecture.md)：上游版本固定、打包、适配 API 与测试覆盖。
+- [原版界面与功能对照记录](original-etherpad-parity-notes.md)：用户截图、iframe 实测和 UI 差异。
+- [原版界面对齐计划](superpowers/plans/2026-12-02-etherpad-original-parity.md)：分阶段设计与验收范围。
+
+## 后续每次提交的核验项
+
+提交前检查 `git -C upstream/etherpad status --short` 为空，`git submodule status` 与钉住的发布提交一致；运行 `bun run prepare:runtime` 后核对归档源码、原生依赖和许可证；运行 Windows/Linux `acdev check`、Linux `acdev build`、Node 打包与数据测试、`acdev test`。双窗口协作和聊天必须在完整 Dopame OS 桌面中验证，单窗口 E2E 不能代替。
