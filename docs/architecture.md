@@ -8,11 +8,11 @@
 
 ## 界面与 Etherpad 数据
 
-`index.html` 和 `src/` 提供适配 Dopame 的界面。上游 ACE 编辑器和历史页面需要访问当前运行时不支持的 iframe 文档，因此应用实现了自己的编辑器、历史滑块、导出预览和聊天面板，同时继续使用 Etherpad 的服务和数据 API。
+`index.html` 和 `src/` 提供适配 Dopame 的界面。上游 ACE 编辑器和历史页面需要访问当前运行时不支持的 iframe 文档，因此应用实现了自己的编辑器、独立 Timeslider 视图、导出预览和聊天面板，同时继续使用 Etherpad 的服务和数据 API。Timeslider 打开时读取修订范围，播放逐条等待修订加载完成。历史 URL 保留正在查看的修订，返回实时 Pad 后继续使用最新文档。固定聊天与聊天和参与者合并设置在重开 Pad 时重新应用。
 
-`adapter/dopame-routes.cjs` 在 Etherpad Express 服务中注册同源路由，通过 Etherpad 内部 API 新建和读写 Pad、读取和恢复修订、读取和追加聊天消息，以及导出 HTML 和纯文本。`adapter/changeset.cjs` 把界面提交的 HTML 转成 Etherpad changeset。同一 Pad 有基于旧修订提交的并发编辑时，适配层会依次合并中间 changeset，再追加修订。服务按 Pad 排队处理写入。
+`adapter/dopame-routes.cjs` 在 Etherpad Express 服务中注册同源路由，通过 Etherpad 内部 API 新建和读写 Pad、读取和恢复修订、读取和追加聊天消息，以及导出 HTML 和纯文本。修订号传入历史 HTML 导出前会转换成数字，避免 Etherpad 将字符串修订号当作范围边界。HTML 导入器会为原版编辑器追加空段落，适配层保存普通编辑时会去掉这段导入填充，保留用户实际输入的空行。`adapter/changeset.cjs` 把界面提交的 HTML 转成 Etherpad changeset。同一 Pad 有基于旧修订提交的并发编辑时，适配层会依次合并中间 changeset，再追加修订。服务按 Pad 排队处理写入。
 
-窗口通过 `/updates` 等待修订或聊天变化。保存或发送消息后，Etherpad worker 唤醒等待中的窗口请求；没有变化时，请求最多等待 15 秒再重连。编辑器在输入停顿 180 毫秒后提交内容。服务仍用 Etherpad changeset 合并并发写入，正文修订和聊天记录保存在 RustyDB。
+窗口通过 `/updates` 等待修订或聊天变化。保存或发送消息后，Etherpad worker 唤醒等待中的窗口请求；没有变化时，请求最多等待 15 秒再重连。编辑器在输入停顿 180 毫秒后提交内容。保存请求失败后，前端读取最新修订基线，再重试本地内容，避免已写入但响应丢失时重复追加正文。服务用 Etherpad changeset 合并并发写入，正文修订和聊天记录保存在 RustyDB。
 
 ## 后端与多个窗口
 
@@ -22,7 +22,9 @@ Windows 独立预览使用内嵌后端，可用于单窗口检查。完整的多
 
 ## 构建和安装包
 
-`bun run prepare:runtime` 部署 Etherpad 生产依赖，按文件名顺序应用 `patches/*.patch`，并将当前平台的 `runtime.tar.gz` 写入生成目录 `public/etherpad-runtime/`。脚本会在包元数据中记录上游提交、平台、架构和归档哈希，还会把界面文件和适配器（包括更新通知器）复制到 `public/etherpad-ui/`。
+`bun run prepare:runtime` 部署 Etherpad 生产依赖，按文件名顺序应用 `patches/*.patch`，并将当前平台的 `runtime.tar.gz` 写入生成目录 `public/etherpad-runtime/`。脚本在包元数据中记录上游提交、平台、架构和归档哈希，再把界面和适配器复制到 `public/etherpad-ui/`。
+
+构建时用 esbuild 处理应用 CSS 并内联到生成页。应用启动后挂载这份样式。编辑器从 DOM 结构计算行号，历史页从修订的纯文本计算行号。两处都避免在更新正文时同步读取布局。作者颜色从 Etherpad 生成的 CSS 规则提取，应用到每段带作者标记的正文。历史接口按请求还原单个修订，读取该修订对应的作者和时间。
 
 `acde.config.jsonc` 使用 Dopame 的 `accessories-text-editor` 系统图标，避免 Dock 依赖包内 SVG 路径。安装包包含这些 `public/` 文件。首次启动时，`backend/server.js` 把 Etherpad 运行时解包到应用数据目录，建立 Etherpad 所需的自引用链接，再启动后端服务。运行期数据保存在应用数据目录，不写入只读安装包。
 
@@ -30,6 +32,8 @@ Windows 独立预览使用内嵌后端，可用于单窗口检查。完整的多
 
 GitHub Actions 使用 Ubuntu 24.04、Node.js 24、Bun 1.4.5 和 acdev 0.1.3。CI 准备运行时、执行六项 Node.js 打包、数据和更新通知测试、运行 `acdev check --platform linux` 和 `acdev build`，最后执行 `tests/etherpad.e2e.ts`。
 
-自动化界面测试覆盖单窗口中新建和格式化 Pad、历史回放、HTML 和纯文本导出、五次远端修订通知、远端聊天通知，以及同一基础修订上的并发编辑。远端修订和聊天都要求在 400 毫秒内显示，并检查两份并发编辑都保留。完整双窗口操作仍需在 Dopame OS 桌面验收。
+自动化界面测试覆盖生成首页的内联样式、新建 Pad、编辑器首字符与保存重试、加粗和列表格式、撤销重做、行号、聊天折叠、保存修订、历史预览作者着色、时间滑块拖动与播放、慢速修订请求下不跳过版本、返回实时 Pad、HTML 和纯文本导出、Settings、固定聊天偏好重开后恢复、聊天与参与者合并布局、只读 Share、五次远端修订通知、远端聊天通知、更新轮询瞬时失败后的连接状态恢复，以及同一基础修订上的并发编辑。远端修订和聊天都要求在 400 毫秒内显示，并检查两份并发编辑都保留。单窗口自动化不替代 Dopame 桌面的双窗口实机验收。
+
+2026-12-03 在本地 Dopame OS x86-64 开发 VM 安装 Linux 构建。测试使用新建的 `vm-release-qa-20261203`，实测加粗和列表、双窗口双向编辑、跨窗口聊天、鼠标拖动历史滑块、按顺序播放修订、历史链接重载，以及经系统对话框保存 HTML 和 TXT。关闭先启动的窗口后，另一个窗口接管共享 worker，`/health` 返回 200，正文和聊天记录仍可读取。该轮日志未再出现 Stylo panic。正式验收将由赛事方在干净环境中复建。
 
 GitHub Actions 运行 [46774738797](https://github.com/0x00-Migration/app-etherpad-EricEvans-e/actions/runs/46774738797) 通过并验证了提交 `07b5ec3` 的比赛安装包。该运行使用的代码早于本次更新通知改动。工作流上传的安装包保留 30 天。

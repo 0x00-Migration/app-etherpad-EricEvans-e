@@ -29,7 +29,7 @@
 
 在同一 Dopame 页面动态创建 `<iframe src="about:blank">` 后，iframe 节点存在，但 `contentWindow` 和 `contentDocument` 均为空，不能访问 iframe 内的 contentEditable 文档。这是运行时 iframe 文档能力限制，当前上游 ACE 编辑器不能直接启动。
 
-继续适配前需确定编辑器路线：在当前 Dopame OS 中用顶层 `contentEditable` 复刻原版界面并继续使用 Etherpad 的数据、changeset 与修订 API，或先让 Dopame runtime 支持 iframe 文档再集成上游 ACE。已向用户询问此选择。
+用户确认使用 Dopame 风格，并对齐原版布局与操作。当前适配层使用顶层 `contentEditable`，复用 Etherpad 的数据、changeset 与修订 API。
 
 ## 已确认的优化方向
 
@@ -40,8 +40,8 @@
 - 原版 Timeslider 的历史回放不能简化为静态版本预览。
 - Dopame Dock 曾因图标 SVG 路径不可用而显示空图标。配置切换为系统 `accessories-text-editor` 图标后，新构建不再打包该 SVG，Dock 实测显示图标。
 
-## 后续步骤
+## 开发 VM 实测与已知差异
 
-1. 对齐 Pad 编辑页布局和截图中的完整工具栏，并保留 Dopame 视觉样式。
-2. 实现 Settings、Share 和独立 Timeslider 页面中的可见交互。
-3. 验收五项比赛功能、工具栏操作和设置项的实际行为。
+- 2026-12-03 在新建 Pad 实测了比赛五项功能。Timeslider 使用单独的回放视图和带修订号的应用内链接，支持拖动滑块、步进、播放、暂停和按当前修订导出。[验证记录](architecture.md)
+- 设置界面已接入聊天布局、作者颜色、行号、RTL、深色模式和字体。语言选择目前保存偏好，界面文本仍使用简体中文。淡化离线作者颜色尚未接入渲染。
+- 分享面板提供只读链接和嵌入代码。链接使用 Dopame 应用的本地源，适用于当前设备。

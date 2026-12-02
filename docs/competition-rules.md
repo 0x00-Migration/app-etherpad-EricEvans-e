@@ -1,13 +1,13 @@
 # Star Hunter 赛事与 Etherpad 迁移索引
 
-核对日期为 2026-12-02。实施与验收以赛事官网、推荐项目清单及选手指南的当前内容为准。规则摘要用于快速查找，来源页面保留完整上下文。
+核对日期为 2026-12-03。实施与验收以赛事官网、推荐项目清单、选手指南及 Dopame 开发文档的当前内容为准。规则摘要用于快速查找，来源页面保留完整上下文。
 
 ## 官方文档与教程
 
 ### 赛事与项目
 
 - [Star Hunter 赛事说明](https://0x00.community/zh-CN/events/star-hunter/)。赛事范围、日程、报名、干净环境验收、计分、奖项和提交规则。
-- [推荐项目清单](https://0x00.community/zh-CN/events/star-hunter/projects/)。难度评分、“迁移前先读”、逐项目核心验收功能。Etherpad 卡片位于页面项目 id `etherpad`，可直接跳转到该项目卡片。
+- [推荐项目清单](https://0x00.community/zh-CN/events/star-hunter/projects/#sh-026)。难度评分、“迁移前先读”、逐项目核心验收功能。链接定位到 Etherpad 项目卡片。
 - [选手指南](https://0x00.community/zh-CN/events/star-hunter/guide/)。领取 GitHub 仓库、安装 acdev、迁移目录结构、README 模板和提交步骤。
 - [0x00 文档首页](https://0x00.community/zh-CN/docs/)。社区文档导航。
 - [acdev 官方项目说明](https://0x00.community/zh-CN/projects/acdev/)。指向开发套件源码仓库。
@@ -23,6 +23,7 @@
 - [Web compatibility](https://docs.dopame.ai/reference/web.md)。DOM、iframe、网络和运行时 API 支持情况。
 - [Testing](https://docs.dopame.ai/guide/testing.md)。acdev/test、多窗口或桌面测试、控件语义、截图与文件选择器验证。
 - [acdev VM](https://docs.dopame.ai/guide/dev.md)。本地开发会话、Dopame 桌面和虚拟机运行方式。
+- 官方文档的 Markdown 索引包含完整教程和 API 参考。[文档索引](https://docs.dopame.ai/llms.txt)
 
 ## Etherpad 官方项目卡片
 
@@ -53,6 +54,7 @@
 Etherpad 卡片的完整提示为“编辑器是 iframe + contentEditable，先确认在 Dopame 里能输入；核心插件用字符串路径动态 require，源码树要整棵带上；esbuild 是原生程序，可以预先构建好前端。”据此需核对以下实施证据。
 
 - **编辑器运行能力**。先在 Dopame 页面内检查 iframe 的 `contentWindow`、`contentDocument` 和实际输入。2026-12-02 在当前 Dopame OS 创建 `about:blank`、`srcdoc` 和同源 iframe 后，三个页面的内部文档对象均为空。上游 ACE 因而在 `frameReady()` 停在 Loading。此环境改用顶层 `contentEditable`，仍将修订、changeset、作者、历史、导出和聊天交给 Etherpad。若运行时支持发生变化，应重新运行这个输入检查。
+- **历史页渲染**。2026-12-03 在开发 VM 上观察到 Stylo 0.22 在历史链接重载和更新时丢帧。适配版使用构建阶段生成的内联 CSS，从 Etherpad 的历史文本生成行号，并把作者颜色绑定到对应文本片段。应用完成这些调整后，开发 VM 的历史链接重载、拖动和逐条播放期间未出现同类日志。
 - **动态加载**。核心插件经字符串路径 `require`，所以仅把服务器入口打成一个 JS 文件不够。最终 Linux 包内必须存在上游完整源码树、`node_modules`、插件清单与动态运行时需要的静态文件。`scripts/prepare-etherpad.mjs` 将 `upstream/etherpad/src` 完整部署进运行时归档；生成后比对上游非依赖文件清单。
 - **esbuild**。Dopame 卡片把 esbuild 列为原生模块。构建应在 Linux x86-64 准备平台匹配的原生依赖，且在 Dopame OS 运行路径验证其加载；若前端产物可在构建阶段生成，则预构建并确认功能一致。
 - **路径与服务**。页面用同源 `/api/...` 请求，不写死主机名和端口。Dopame 后端 `listen(port)` 被运行时改写为应用私有 AF_UNIX socket，同一应用的多个窗口共享后端。服务进程间优先 AF_UNIX；只支持 TCP 的本地服务应绑定 `127.0.0.1` 并动态分配端口。
