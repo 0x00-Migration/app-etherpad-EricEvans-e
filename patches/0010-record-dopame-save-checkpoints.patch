@@ -1,0 +1,13 @@
+--- a/src/node/db/Pad.ts
++++ b/src/node/db/Pad.ts
+@@ -310,2 +310,4 @@
+-  async appendRevision(aChangeset:string, authorId = '') {
++  async appendRevision(
++      aChangeset:string, authorId = '', dopameSave?: {id: string, step: number, digest: string},
++  ) {
+     // Centralised "every insert op carries an author attribute"
+@@ -348,3 +350,4 @@
+           author: authorId,
+           timestamp: Date.now(),
++          ...(dopameSave ? {dopameSave} : {}),
+           ...newRev === this.getKeyRevisionNumber(newRev) ? {

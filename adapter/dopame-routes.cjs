@@ -1,6 +1,7 @@
 'use strict'
 
 const {createRequire} = require('node:module')
+const {createHash} = require('node:crypto')
 const path = require('node:path')
 const fs = require('node:fs')
 const makePatch = require('./changeset.cjs')
@@ -287,14 +288,83 @@ module.exports = (app, settings) => {
     res.json(update)
   })
 
+  async function collectEditedText(pad, html, authorId) {
+    const text = await collectPadHTML(pad, html, authorId)
+    if (!text.text.endsWith('\n\n')) return text
+    const trim = new Builder(text.text.length)
+    trim.keepText(text.text.slice(0, -2))
+    trim.remove(1, 1)
+    trim.keepText('\n')
+    return changeset.applyToAText(changeset.checkRep(trim.toString()), text, pad.pool)
+  }
+
+  async function planSave(pad, {baseRevision, head, snapshots, authorId, saveId, draft}) {
+    const pool = pad.pool
+    const base = await pad.getInternalRevisionAText(baseRevision)
+    let local = base
+    let remote = changeset.identity(base.text.length)
+    if (draft) {
+      local = await collectEditedText(pad, draft.html, authorId)
+      remote = changeset.checkRep(draft.rebase)
+      if (changeset.applyToText(remote, local.text) !== base.text) {
+        throw new Error('Editor draft does not match the saved Pad')
+      }
+    }
+    const digest = saveId && createHash('sha256').update(JSON.stringify([baseRevision, draft, snapshots])).digest('hex')
+    const intervening = []
+    const saved = new Map()
+    for (let revision = baseRevision + 1; revision <= head; revision++) {
+      const record = await pad.getRevision(revision)
+      const receipt = record.meta.dopameSave
+      if (saveId && receipt?.id === saveId && record.meta.author === authorId) {
+        if (receipt.digest !== digest) throw new Error('Save ID already has different content')
+        saved.set(receipt.step, {position: intervening.length, revision})
+      }
+      intervening.push(record.changeset)
+    }
+
+    const edits = []
+    const receipts = [...saved.values()]
+    let cursor = 0
+    let nextReceipt = 0
+    for (const [step, html] of snapshots.entries()) {
+      const committed = saved.get(step)
+      const boundary = receipts[nextReceipt]?.position ?? intervening.length
+      while (cursor < boundary) remote = changeset.compose(remote, intervening[cursor++], pool)
+
+      const next = await collectEditedText(pad, html, authorId)
+      const localEdit = makePatch({base: local, next, pool, changeset, AttributeMap, Builder})
+      const edit = changeset.follow(remote, localEdit, false, pool)
+      remote = changeset.follow(localEdit, remote, true, pool)
+      local = next
+
+      if (committed) {
+        if (intervening[cursor] !== edit) throw new Error('Saved edit no longer matches the request')
+        cursor++
+        nextReceipt++
+      } else if (cursor < intervening.length && !changeset.isIdentity(edit)) {
+        throw new Error('A previous edit in the save request is missing')
+      }
+      edits.push({edit, revision: committed?.revision ?? null, receipt: saveId ? {id: saveId, step, digest} : undefined})
+    }
+    return {edits, rebase: changeset.isIdentity(remote) ? null : remote}
+  }
+
   route(app, 'put', '/dopame/api/pads/:padId', async (req, res) => {
     if (!validPadId(req.params.padId)) throw new Error('Invalid pad name')
     await rejectReadOnly(req.params.padId, req.body)
-    if (typeof req.body?.html !== 'string' || req.body.html.length > 1_000_000) throw new Error('Pad HTML is missing or too large')
-    const authorId = await authorFor(req.body)
-    const padId = req.params.padId
-    const baseRevision = req.body.baseRevision
+    const {html, baseRevision, checkpoints = [], saveId, draft} = req.body || {}
+    if (!Array.isArray(checkpoints) || checkpoints.length > 100) throw new Error('Invalid save checkpoints')
+    const snapshots = [...checkpoints, html]
+    const validHtml = (value) => typeof value === 'string' && value.length <= 1_000_000
+    if (!snapshots.every(validHtml)) throw new Error('Pad HTML is missing or too large')
+    if (saveId !== undefined && (typeof saveId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(saveId))) {
+      throw new Error('Invalid save ID')
+    }
+    if (draft && (!validHtml(draft.html) || typeof draft.rebase !== 'string')) throw new Error('Invalid editor draft')
     if (!Number.isSafeInteger(baseRevision) || baseRevision < 0) throw new Error('Invalid base revision')
+    const authorId = await authorFor(req.body)
+    const {padId} = req.params
 
     const result = await writePad(padId, async () => {
       if (!await pads.doesPadExist(padId)) throw new Error('Pad does not exist')
@@ -304,25 +374,35 @@ module.exports = (app, settings) => {
       if (req.body.requireCurrentRevision && baseRevision !== head) {
         throw new Error('The Pad changed while applying undo')
       }
-      const base = await pad.getInternalRevisionAText(baseRevision)
-      let next = await collectPadHTML(pad, req.body.html, authorId)
-      if (next.text.endsWith('\n\n')) {
-        const trimImportPadding = new Builder(next.text.length)
-        trimImportPadding.keepText(next.text.slice(0, -2))
-        trimImportPadding.remove(1, 1)
-        trimImportPadding.keepText('\n')
-        next = changeset.applyToAText(changeset.checkRep(trimImportPadding.toString()), next, pad.pool)
+      const {edits, rebase} = await planSave(pad, {baseRevision, head, snapshots, authorId, saveId, draft})
+      const editRevisions = []
+      try {
+        for (const {edit, revision, receipt} of edits) {
+          if (revision != null) {
+            editRevisions.push(revision)
+            continue
+          }
+          const before = pad.getHeadRevisionNumber()
+          const saved = await pad.appendRevision(changeset.checkRep(edit), authorId, receipt)
+          editRevisions.push(saved === before ? null : saved)
+        }
+        if (pad.getHeadRevisionNumber() !== head) await updatePadClients(pad)
+        return {
+          ...await snapshot(padId),
+          priorRevision: head,
+          editRevision: editRevisions.at(-1),
+          editRevisions,
+          rebase,
+        }
+      } catch (error) {
+        // A retry reuses the same save ID to recover any completed checkpoints.
+        res.status(503).json({error: error.message})
+        return null
+      } finally {
+        if (pad.getHeadRevisionNumber() !== head) padUpdates.notify(padId)
       }
-      let edit = makePatch({base, next, pool: pad.pool, changeset, AttributeMap, Builder})
-      for (let rev = baseRevision + 1; rev <= head; rev++) {
-        edit = changeset.follow(await pad.getRevisionChangeset(rev), edit, false, pad.pool)
-      }
-      const revision = await pad.appendRevision(changeset.checkRep(edit), authorId)
-      if (revision !== head) await updatePadClients(pad)
-      return {...await snapshot(padId), priorRevision: head, editRevision: revision === head ? null : revision}
     })
-    padUpdates.notify(padId)
-    res.json(result)
+    if (result) res.json(result)
   })
 
   route(app, 'post', '/dopame/api/pads/:padId/undo', async (req, res) => {

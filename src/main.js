@@ -117,7 +117,9 @@ const state = {
   inputBefore: null,
   undoStack: [],
   redoStack: [],
-  pendingUndoEntries: new Set(),
+  pendingUndoEntries: new Map(),
+  pendingSave: null,
+  saveDraft: null,
   undoEditGroup: null,
   remoteEditGeneration: 0,
   undoGroupAt: 0,
@@ -147,10 +149,16 @@ const authorMapper = (() => {
   return value
 })()
 const presenceSessionId = `window-${Date.now()}-${Math.random().toString(36).slice(2)}`
+let saveSequence = 0
 async function request(path, {binary = false, ...options} = {}) {
   const response = await fetch(path, {headers: {'Content-Type': 'application/json', ...(options.headers || {})}, ...options})
   const type = response.headers.get('content-type') || ''
-  if (!response.ok) throw new Error((type.includes('json') ? (await response.json()).error : await response.text()) || `HTTP ${response.status}`)
+  if (!response.ok) {
+    const message = type.includes('json') ? (await response.json()).error : await response.text()
+    const error = new Error(message || `HTTP ${response.status}`)
+    error.status = response.status
+    throw error
+  }
   if (response.status === 204) return null
   if (binary) return response.arrayBuffer()
   return type.includes('json') ? response.json() : response.text()
@@ -507,6 +515,10 @@ function bindSettingsForm() {
 }
 
 function saveUndoState(value, group = 'command') {
+  if (typeof value === 'string' && state.pendingUndoEntries.size) {
+    const last = [...state.pendingUndoEntries.keys()].at(-1)
+    if (state.pendingUndoEntries.get(last) === null) state.pendingUndoEntries.set(last, value)
+  }
   const entry = typeof value === 'string' ? {
     html: value,
     generation: state.remoteEditGeneration,
@@ -569,33 +581,54 @@ function noteRemoteEdit() {
 }
 
 const debounceSave = () => {
-  if (state.undoEditGroup) state.pendingUndoEntries.add(state.undoEditGroup)
+  if (state.undoEditGroup) state.pendingUndoEntries.set(state.undoEditGroup, null)
   state.dirty = true
   setSyncStatus('pending', '本地更改尚未同步…')
   clearTimeout(state.timer)
   state.timer = setTimeout(savePad, 180)
 }
 
+function nextSave() {
+  const current = editor.innerHTML
+  const encoder = new TextEncoder()
+  const entries = []
+  const snapshots = []
+  const baseRevision = state.baseRevision
+  const draft = state.saveDraft
+  let bytes = draft ? encoder.encode(JSON.stringify(draft)).length : 0
+  for (const [entry, checkpoint] of state.pendingUndoEntries) {
+    const html = checkpoint ?? current
+    bytes += encoder.encode(JSON.stringify(html)).length + 1
+    // Leave room for the other fields in the gateway's 2 MiB JSON request.
+    if (entries.length && (entries.length >= 100 || bytes > 1_900_000)) break
+    entries.push(entry)
+    snapshots.push(html)
+  }
+  for (const entry of entries) state.pendingUndoEntries.delete(entry)
+  const html = snapshots.pop() ?? current
+  const saveId = `${presenceSessionId}-${++saveSequence}`
+  return {entries, html, body: JSON.stringify({html, baseRevision, checkpoints: snapshots, draft, saveId, ...identity()})}
+}
+
 async function savePad() {
   if (!state.padId || state.saving || state.composing || !state.dirty) return
-  const html = editor.innerHTML
-  const baseRevision = state.baseRevision
-  const historyEntries = state.pendingUndoEntries
-  state.pendingUndoEntries = new Set()
+  const save = state.pendingSave ??= nextSave()
+  const {html, entries, body} = save
+  let retry = true
   state.saving = true
   try {
-    const result = await request(padUrl(), {method: 'PUT', body: JSON.stringify({html, baseRevision, ...identity()})})
-    if (result.priorRevision > baseRevision) noteRemoteEdit()
-    if (result.editRevision != null) {
-      for (const entry of historyEntries) {
-        if (historyEntries.size > 1 || (entry.lastRevision != null && entry.lastRevision + 1 !== result.editRevision)) {
-          entry.unmappedEdit = true
-        }
-        entry.firstRevision ??= result.editRevision
-        entry.lastRevision = result.editRevision
-      }
+    const result = await request(padUrl(), {method: 'PUT', body})
+    if (result.rebase) noteRemoteEdit()
+    for (const [index, entry] of entries.entries()) {
+      const revision = result.editRevisions[index]
+      if (revision == null) continue
+      if (entry.lastRevision != null && entry.lastRevision + 1 !== revision) entry.unmappedEdit = true
+      entry.firstRevision ??= revision
+      entry.lastRevision = revision
     }
-    state.dirty = editor.innerHTML !== html
+    state.pendingSave = null
+    state.dirty = state.pendingUndoEntries.size > 0 || editor.innerHTML !== html
+    state.saveDraft = state.dirty && result.rebase ? {html, rebase: result.rebase} : null
     state.baseRevision = result.revisionCount - 1
     state.observedRevision = Math.max(state.observedRevision, state.baseRevision)
     if (!state.dirty && result.html !== html) {
@@ -612,24 +645,20 @@ async function savePad() {
       state.pendingRemote = null
     }
     setSyncStatus(state.dirty ? 'pending' : 'ready', state.dirty ? '还有更改等待同步…' : '已同步 · 实时协作已开启')
-    updateRevisionSlider(result.revisionCount)
+    updateRevisionSlider(state.baseRevision + 1)
     updateLineNumbers()
+    return true
   } catch (error) {
-    for (const entry of historyEntries) state.pendingUndoEntries.add(entry)
+    if (error.status === 400 || error.status === 413) {
+      state.pendingSave = null
+      for (const entry of entries) entry.unmappedEdit = true
+      retry = state.pendingUndoEntries.size > 0 || editor.innerHTML !== html
+    }
     setSyncStatus('error', '同步失败：{0}', error.message)
-    try {
-      const latest = await request(padUrl())
-      const latestRevision = latest.revisionCount - 1
-      if (latestRevision > state.baseRevision) {
-        noteRemoteEdit()
-        for (const entry of historyEntries) entry.unmappedEdit = true
-        state.baseRevision = latestRevision
-        state.observedRevision = Math.max(state.observedRevision, latestRevision)
-      }
-    } catch {}
+    return false
   } finally {
     state.saving = false
-    if (state.dirty && !state.composing) state.timer = setTimeout(savePad, 700)
+    if (retry && state.dirty && !state.composing) state.timer = setTimeout(savePad, 700)
   }
 }
 
@@ -730,6 +759,8 @@ async function openPad(padId, {readOnlyId = null, deletionToken = null} = {}) {
   state.undoStack.length = 0
   state.redoStack.length = 0
   state.pendingUndoEntries.clear()
+  state.pendingSave = null
+  state.saveDraft = null
   state.undoEditGroup = null
   state.remoteEditGeneration = 0
   state.undoGroupAt = 0
@@ -861,10 +892,10 @@ createForm.addEventListener('submit', async (event) => {
 async function finishSaving({waitForServerEdit = true} = {}) {
   if (waitForServerEdit) await state.serverEdit
   while (state.saving) await new Promise((resolve) => setTimeout(resolve, 30))
-  if (!state.dirty) return
-  clearTimeout(state.timer)
-  await savePad()
-  if (state.dirty) throw new Error(uiLanguage.get('还有更改尚未保存，请检查连接。'))
+  while (state.dirty) {
+    clearTimeout(state.timer)
+    if (!await savePad()) throw new Error(uiLanguage.get('还有更改尚未保存，请检查连接。'))
+  }
 }
 
 $('#new-pad').addEventListener('click', async () => {

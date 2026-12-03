@@ -827,22 +827,74 @@ test('undo and redo preserve another window’s changes', async ({app}) => {
       method, headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data),
     })
     const created = await write('/dopame/api/pads', 'POST', {padId: id, ...local}).then((response) => response.json())
-    const first = await write(path, 'PUT', {baseRevision: created.revisionCount - 1, html: 'One', ...local})
+    const batch = {baseRevision: created.revisionCount - 1, checkpoints: ['One'], html: 'One Two', saveId: 'grouped-test-save', ...local}
+    const original = await write(path, 'PUT', batch).then((response) => response.json())
+    const [first, last] = original.editRevisions
+    const anotherEdit = await write(path, 'PUT', {baseRevision: last, html: 'One Two Three', ...remote})
       .then((response) => response.json())
-    const last = await write(path, 'PUT', {baseRevision: first.editRevision, html: 'One Two', ...local})
-      .then((response) => response.json())
-    await write(path, 'PUT', {baseRevision: last.editRevision, html: 'One Two Three', ...remote})
+    const replayed = await write(path, 'PUT', batch).then((response) => response.json())
     const stale = await write(path, 'PUT', {
-      baseRevision: last.editRevision, html: '', requireCurrentRevision: true, ...local,
+      baseRevision: last, html: '', requireCurrentRevision: true, ...local,
     })
     const undone = await write(`${path}/undo`, 'POST', {
-      firstRevision: first.editRevision, lastRevision: last.editRevision, ...local,
+      firstRevision: first, lastRevision: last, ...local,
     })
     const value = await undone.json()
-    return {staleRejected: !stale.ok, undone: undone.ok, text: value.html}
+
+    const draftId = 'collaboration-continued-draft'
+    const draftPath = `/dopame/api/pads/${draftId}`
+    const started = await write('/dopame/api/pads', 'POST', {padId: draftId, ...local}).then((response) => response.json())
+    const baseRevision = started.revisionCount - 1
+    await write(draftPath, 'PUT', {baseRevision, html: 'Remote prefix. ', ...remote})
+    const saved = await write(draftPath, 'PUT', {baseRevision, html: 'Draft text.', ...local})
+      .then((response) => response.json())
+    const continued = await write(draftPath, 'PUT', {
+      baseRevision: saved.revisionCount - 1,
+      draft: {html: 'Draft text.', rebase: saved.rebase},
+      html: 'Draft text. Continued.',
+      ...local,
+    }).then((response) => response.json())
+    return {
+      revisions: original.editRevisions, repeated: replayed.editRevisions,
+      replayHead: replayed.revisionCount, remoteHead: anotherEdit.revisionCount,
+      staleRejected: !stale.ok, undone: undone.ok, text: value.html,
+      continued: continued.html,
+    }
   })
+  assert.equal(consecutive.revisions[1], consecutive.revisions[0] + 1)
+  assert.deepEqual(consecutive.repeated, consecutive.revisions)
+  assert.equal(consecutive.replayHead, consecutive.remoteHead)
   assert.equal(consecutive.staleRejected, true)
   assert.equal(consecutive.undone, true)
   assert.match(consecutive.text, /Three/)
   assert.doesNotMatch(consecutive.text, /One|Two/)
+  assert.match(consecutive.continued, /Remote prefix\.\s*Draft text\. Continued\./)
+
+  // Both commands execute before the 180 ms save timer fires.
+  await editor.evaluate((area) => {
+    const range = document.createRange()
+    const text = document.createTreeWalker(area, NodeFilter.SHOW_TEXT).nextNode()!
+    range.setStart(text, 0)
+    range.setEnd(text, 'Local'.length)
+    getSelection()!.removeAllRanges()
+    getSelection()!.addRange(range)
+    for (const command of ['bold', 'underline']) {
+      document.querySelector<HTMLButtonElement>(`[data-command="${command}"]`)!.click()
+    }
+  })
+  await expect(sync).toHaveAttribute('data-state', 'ready')
+  await expect(editor.locator('strong u, u strong')).toHaveText('Local')
+  await remoteEdit('<p><strong><u>Local</u></strong> remote latest continues shared</p>')
+  await expect(editor).toContainText('shared')
+  await window.getByRole('button', {name: '撤销'}).click()
+  await expect(editor.locator('u')).toHaveCount(0)
+  await expect(editor.locator('strong')).toHaveText('Local')
+  await window.getByRole('button', {name: '撤销'}).click()
+  await expect(editor.locator('strong')).toHaveCount(0)
+  await expect(editor).toContainText('remote latest continues shared')
+  await window.getByRole('button', {name: '重做'}).click()
+  await expect(editor.locator('strong')).toHaveText('Local')
+  await window.getByRole('button', {name: '重做'}).click()
+  await expect(editor.locator('strong u, u strong')).toHaveText('Local')
+  await expect(editor).toContainText('remote latest continues shared')
 })
