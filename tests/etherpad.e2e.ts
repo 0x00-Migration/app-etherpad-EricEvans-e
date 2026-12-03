@@ -687,3 +687,60 @@ test('embeds selectable Chinese text in PDF exports', async ({app}) => {
   })
   assert.deepEqual(fonts, {latin: true, regular: true, bold: true, unicodeMaps: 2})
 })
+
+test('duplicates and deletes whole editor lines from the keyboard', async ({app}) => {
+  const window = app!
+  const padId = 'editor-line-shortcuts'
+  await expect(window.getByRole('button', {name: '新建 Pad'})).toBeEnabled({timeout: 90000})
+  await window.getByLabel('Pad 名称').fill(padId)
+  await window.getByRole('button', {name: '新建 Pad'}).click()
+  await window.getByRole('button', {name: '我已保存'}).click()
+  const editor = window.locator('#editor')
+  const sync = window.locator('#sync-status')
+  const select = (from: number, to: number) => editor.evaluate((area, {from, to}) => {
+    const walker = document.createTreeWalker(area, NodeFilter.SHOW_TEXT)
+    const first = walker.nextNode()!
+    const second = walker.nextNode()!
+    const range = document.createRange()
+    range.setStart(first, from)
+    range.setEnd(second, to)
+    const selection = getSelection()!
+    selection.removeAllRanges()
+    selection.addRange(range)
+  }, {from, to})
+  const stored = () => editor.evaluate(async (_element, id) => {
+    const response = await fetch(`/dopame/api/pads/${id}/export/text`)
+    return response.text()
+  }, padId)
+  await editor.click()
+  await window.keyboard.type('Alpha')
+  await window.keyboard.press('Enter')
+  await window.keyboard.type('Beta')
+  await expect(sync).toHaveAttribute('data-state', 'ready')
+  await select(2, 2)
+  await window.keyboard.press('Control+Shift+d')
+  await expect(sync).toHaveAttribute('data-state', 'ready')
+  await expect.poll(stored).toBe('Alpha\nBeta\nAlpha\nBeta\n')
+  assert.equal(await editor.evaluate(() => getSelection()?.toString()), 'phaBe')
+
+  await window.keyboard.press('Control+Shift+k')
+  await expect(sync).toHaveAttribute('data-state', 'ready')
+  await expect.poll(stored).toBe('Alpha\nBeta\n')
+  await expect(editor).toBeFocused()
+
+  await window.keyboard.press('Control+z')
+  await expect(sync).toHaveAttribute('data-state', 'ready')
+  await expect.poll(stored).toBe('Alpha\nBeta\nAlpha\nBeta\n')
+  await window.keyboard.press('Control+y')
+  await expect(sync).toHaveAttribute('data-state', 'ready')
+  await expect.poll(stored).toBe('Alpha\nBeta\n')
+
+  await window.keyboard.press('Control+a')
+  await window.keyboard.press('Control+Shift+k')
+  await expect(sync).toHaveAttribute('data-state', 'ready')
+  await expect.poll(stored).toBe('\n')
+  await expect(window.locator('#line-numbers li')).toHaveCount(1)
+  await window.keyboard.type('Still editable')
+  await expect(sync).toHaveAttribute('data-state', 'ready')
+  await expect.poll(stored).toBe('Still editable\n')
+})

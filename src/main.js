@@ -877,6 +877,11 @@ editor.addEventListener('keydown', (event) => {
   }
   if (!(event.ctrlKey || event.metaKey) || event.altKey) return
   const key = event.key.toLowerCase()
+  if (event.shiftKey && (key === 'd' || key === 'k')) {
+    event.preventDefault()
+    editSelectedLines(key === 'd')
+    return
+  }
   if (key === 'c' && event.shiftKey) {
     event.preventDefault()
     rememberSelection()
@@ -915,18 +920,19 @@ function selectRange(range) {
   editorSelection = range.cloneRange()
 }
 
-function placeCaretAtRowStart(row) {
+function placeCaretAtRowBoundary(row, end = false) {
   const range = document.createRange()
   if (row.item || row.block) range.selectNodeContents(row.item || row.block)
   else if (row.nodes.length) range.setStartBefore(row.nodes[0])
   else range.selectNodeContents(editor)
-  range.collapse(true)
+  range.collapse(!end)
   selectRange(range)
 }
 
 function replaceEditor(html) {
   const selection = getSelection()
   let offsets
+  let selectedTextOffsets
   let rowStart = -1
   if (document.activeElement === editor && selection.rangeCount > 0) {
     const selected = selection.getRangeAt(0)
@@ -940,6 +946,9 @@ function replaceEditor(html) {
       const breaks = [...editor.getElementsByTagName('br')]
       const editorOffset = (range) => range.toString().length + breaks.filter((node) => range.intersectsNode(node)).length
       offsets = {start: editorOffset(beforeStart), end: editorOffset(beforeEnd), textStart: beforeStart.toString().length}
+      if (!selected.collapsed) {
+        selectedTextOffsets = {start: offsets.textStart, end: beforeEnd.toString().length, text: editor.textContent}
+      }
       if (selected.collapsed) {
         const rows = editorRows()
         const [row] = selectedEditorRows(rows, selected)
@@ -956,6 +965,10 @@ function replaceEditor(html) {
   editor.innerHTML = html
   updateLineNumbers()
   if (!offsets) return
+  if (selectedTextOffsets?.text === editor.textContent) {
+    selectTextOffsets(selectedTextOffsets.start, selectedTextOffsets.end)
+    return
+  }
   if (rowStart >= 0) {
     const rows = editorRows()
     const row = rows[rowStart]
@@ -964,7 +977,7 @@ function replaceEditor(html) {
         return length + nodes.reduce((count, node) => count + node.textContent.length, 0)
       }, 0)
       if (offsets.textStart === prefix) {
-        placeCaretAtRowStart(row)
+        placeCaretAtRowBoundary(row)
         return
       }
     }
@@ -1213,19 +1226,26 @@ function changeEditorLists(range, command) {
   before.setEnd(range.startContainer, range.startOffset)
   const selectionStart = before.toString().length
   const selectionEnd = selectionStart + range.toString().length
-  const output = document.createDocumentFragment()
   const emptyCaretRow = range.collapsed && selected[0].nodes.every((node) => !node.textContent) ? selected[0] : null
-  let emptyCaretTarget
+  const caret = renderEditorRows(rows, emptyCaretRow)
+  if (caret) placeCaretAtRowBoundary({block: caret})
+  else selectTextOffsets(selectionStart, selectionEnd)
+}
+
+function renderEditorRows(rows, caretRow) {
+  const output = document.createDocumentFragment()
+  let caret
   let list
   for (const entry of rows) {
     const {nodes, block, item, kind, level} = entry
     if (!kind && block) {
+      if (entry === caretRow) caret = block
       output.append(block)
       list = null
       continue
     }
     const row = document.createElement(kind ? 'li' : 'div')
-    if (entry === emptyCaretRow) emptyCaretTarget = row
+    if (entry === caretRow) caret = row
     const lineNodes = [...nodes]
     if (!block && !item && lineNodes[lineNodes.length - 1]?.nodeName === 'BR') lineNodes.pop()
     row.append(...lineNodes)
@@ -1245,11 +1265,45 @@ function changeEditorLists(range, command) {
     list.append(row)
   }
   editor.replaceChildren(output)
-  if (emptyCaretTarget) {
-    placeCaretAtRowStart({block: emptyCaretTarget})
+  return caret
+}
+
+function editSelectedLines(duplicate) {
+  rememberSelection()
+  const range = editorSelection
+  if (!range || !editor.contains(range.commonAncestorContainer)) return
+  const rows = editorRows()
+  const selected = selectedEditorRows(rows, range)
+  if (!selected.length) return
+  const first = rows.indexOf(selected[0])
+  const last = rows.indexOf(selected[selected.length - 1])
+  const before = editor.innerHTML
+  if (duplicate) {
+    const prefix = document.createRange()
+    prefix.selectNodeContents(editor)
+    prefix.setEnd(range.startContainer, range.startOffset)
+    const start = prefix.toString().length
+    const end = start + range.toString().length
+    const copies = rows.slice(first, last + 1).map(({nodes}) => ({
+      nodes: [document.createTextNode(nodes.map((node) => node.textContent).join(''))],
+      level: 0,
+    }))
+    rows.splice(last + 1, 0, ...copies)
+    const caret = renderEditorRows(rows, range.collapsed && !selected[0].nodes.some((node) => node.textContent) ? selected[0] : null)
+    if (caret) placeCaretAtRowBoundary({block: caret})
+    else selectTextOffsets(start, end)
   } else {
-    selectTextOffsets(selectionStart, selectionEnd)
+    rows.splice(first, last - first + 1)
+    if (!rows.length) rows.push({nodes: [], level: 0})
+    const atEnd = first >= rows.length
+    const caret = renderEditorRows(rows, rows[Math.min(first, rows.length - 1)])
+    placeCaretAtRowBoundary({block: caret}, atEnd)
   }
+  if (before === editor.innerHTML) return
+  state.emptyEditorPlaceholder = false
+  saveUndoState(before)
+  updateLineNumbers()
+  debounceSave()
 }
 
 function applyFormat(command) {
