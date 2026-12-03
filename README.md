@@ -18,6 +18,7 @@ Etherpad 的 Dopame 桌面应用。同一台 Dopame OS 设备上的多个窗口�
 - [`0006`](patches/0006-shared-service-socket.patch) 让 Dopame OS 上的各窗口连接同一 Etherpad 服务。独立预览由本地后端入口先提供页面，首次启动时显示准备状态。
 - [`0007`](patches/0007-html-attributed-text.patch) 复用 Etherpad 的 HTML 解析器生成含格式的变更。保存时利用 Etherpad 的 changeset 将相同基础版本上的编辑合并到当前版本。
 - [`0008`](patches/0008-editor-empty-list-items.patch) 让编辑器和历史预览能显示 Etherpad 已保存的空列表项。文件导出继续使用原版格式。
+- [`0009`](patches/0009-embed-chinese-pdf-fonts.patch) 为原生 PDF 嵌入随包的 Noto Sans SC，保留中文的字形、加粗和可选择文本。
 
 ## 服务
 

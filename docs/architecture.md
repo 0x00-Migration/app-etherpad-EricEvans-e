@@ -34,6 +34,8 @@ Windows 独立预览使用内嵌后端，可用于单窗口检查。完整的多
 
 实时 Pad 和 Timeslider 使用 Etherpad 的进程内转换器生成 PDF 和 DOCX，界面以二进制写入系统文件选择器。DOCX 导入复用上游的 Mammoth 转换器，解析后写入现有 Pad 修订。Dopame VM 已验证 DOCX 保存和导回，以及历史 PDF 只包含所选修订的文字。
 
+PDF 遇到使用标准字体的中文片段时，嵌入随运行包分发的 Noto Sans SC 普通或粗体字形。斜体保留倾斜样式，英文字段继续使用上游字体。构建测试核对字体和 SIL Open Font License，导出测试检查嵌入字体及 Unicode 映射。[字体来源和许可证](../assets/pdf-fonts/README.md)
+
 清除作者颜色通过 Pad 的 `/authorship` 接口保存仅变更作者属性的修订。局部清除按原修订的文本映射选区，跳过 Etherpad 内部的列表标记。与其他编辑并发时，适配层通过 changeset 合并，两种操作使用同一写入队列。撤销和重做反向应用对应的作者属性修订。
 
 `acde.config.jsonc` 使用 Dopame 的 `accessories-text-editor` 系统图标，避免 Dock 依赖包内 SVG 路径。安装包包含这些 `public/` 文件。首次启动时，`backend/server.js` 把 Etherpad 运行时解包到应用数据目录，建立 Etherpad 所需的自引用链接，再启动后端服务。运行期数据保存在应用数据目录，不写入只读安装包。
