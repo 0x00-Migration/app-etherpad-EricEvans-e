@@ -160,6 +160,7 @@ const uiLanguage = (() => {
     '请手动选择并复制': 'Select and copy the text manually.',
     '使用删除令牌删除此 Pad？': 'Delete this Pad with the token?',
     '这个修订已经保存': 'This revision is already saved.',
+    '已保存修订': 'Revision saved',
     '请在 Dopame OS 桌面打开第二个窗口。': 'Open a second window on the Dopame OS desktop.',
   }))
   const bindings = new WeakMap()

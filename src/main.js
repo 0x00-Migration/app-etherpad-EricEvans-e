@@ -875,6 +875,10 @@ editor.addEventListener('keydown', (event) => {
     insertEditorBreak(event.shiftKey)
     return
   }
+  if (event.key === 'Tab' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+    if (applyFormat(event.shiftKey ? 'outdent' : 'indent')) event.preventDefault()
+    return
+  }
   if (!(event.ctrlKey || event.metaKey) || event.altKey) return
   const key = event.key.toLowerCase()
   if (event.shiftKey && (key === 'd' || key === 'k')) {
@@ -888,7 +892,16 @@ editor.addEventListener('keydown', (event) => {
     clearAuthorshipSelection(editorSelection, false)
     return
   }
-  const command = {b: 'bold', i: 'italic', u: 'underline', z: event.shiftKey ? 'redo' : 'undo', y: 'redo'}[key]
+  if (key === 's' && !event.shiftKey) {
+    event.preventDefault()
+    if (!event.repeat) void saveRevisionBookmark(false)
+    return
+  }
+  let command = {b: 'bold', i: 'italic', u: 'underline', '5': 'strikethrough', z: event.shiftKey ? 'redo' : 'undo', y: 'redo'}[key]
+  if (event.shiftKey) {
+    if (key === 'l') command = 'insertUnorderedList'
+    if (key === 'n' || key === '1' || event.code === 'Digit1') command = 'insertOrderedList'
+  }
   if (!command) return
   event.preventDefault()
   applyFormat(command)
@@ -1331,6 +1344,7 @@ function applyFormat(command) {
   saveUndoState(before)
   updateLineNumbers()
   debounceSave()
+  return true
 }
 
 const clearAuthorshipModal = $('#clear-authorship-modal')
@@ -2004,17 +2018,23 @@ $('#confirm-delete-pad').addEventListener('click', async () => {
   } catch (error) { $('#delete-pad-error').textContent = error.message }
 })
 
-$('#save-revision').addEventListener('click', async () => {
+async function saveRevisionBookmark(showHistory) {
   try {
+    const padId = state.padId
     await finishSaving()
+    if (state.padId !== padId || !padId || state.readOnlyId) return
+    const revision = state.baseRevision
     const result = await request(padUrl('/saved-revisions'), {
       method: 'POST',
-      body: JSON.stringify({revision: state.baseRevision, ...identity()}),
+      body: JSON.stringify({revision, ...identity()}),
     })
+    if (state.padId !== padId) return
     if (!result.saved) throw new Error(uiLanguage.get('这个修订已经保存'))
-    await openTimeslider(state.baseRevision)
+    if (showHistory) await openTimeslider(revision)
+    else if (!state.dirty && !state.saving) setSyncStatus('ready', '已保存修订')
   } catch (error) { showPadError(error) }
-})
+}
+$('#save-revision').addEventListener('click', () => { void saveRevisionBookmark(true) })
 
 bindSettingsForm()
 

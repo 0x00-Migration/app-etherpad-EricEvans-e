@@ -743,4 +743,24 @@ test('duplicates and deletes whole editor lines from the keyboard', async ({app}
   await window.keyboard.type('Still editable')
   await expect(sync).toHaveAttribute('data-state', 'ready')
   await expect.poll(stored).toBe('Still editable\n')
+
+  await window.keyboard.press('Control+a')
+  await window.keyboard.press('Control+5')
+  await expect(editor.locator('s')).toHaveText('Still editable')
+  await window.keyboard.press('Control+Shift+l')
+  await expect(editor.locator('ul > li > * s, ul > li > s')).toHaveText('Still editable')
+  await window.keyboard.press('Control+Shift+n')
+  await expect(editor.locator('ol li')).toHaveText('Still editable')
+  await window.keyboard.press('Tab')
+  await expect.poll(stored).toMatch(/\t\t.*Still editable/)
+  await window.keyboard.press('Shift+Tab')
+  await expect.poll(stored).toMatch(/^\t1\. Still editable\n$/)
+
+  await window.keyboard.press('Control+s')
+  await expect(window.locator('#history-panel')).toBeHidden()
+  await expect(editor).toBeFocused()
+  await expect.poll(() => editor.evaluate(async (_area, id) => {
+    const response = await fetch(`/dopame/api/pads/${id}/timeslider`)
+    return (await response.json()).savedRevisions.length
+  }, padId)).toBe(1)
 })
