@@ -301,6 +301,9 @@ module.exports = (app, settings) => {
       const pad = await pads.getPad(padId)
       const head = pad.getHeadRevisionNumber()
       if (baseRevision > head) throw new Error('Invalid base revision')
+      if (req.body.requireCurrentRevision && baseRevision !== head) {
+        throw new Error('The Pad changed while applying undo')
+      }
       const base = await pad.getInternalRevisionAText(baseRevision)
       let next = await collectPadHTML(pad, req.body.html, authorId)
       if (next.text.endsWith('\n\n')) {
@@ -314,11 +317,65 @@ module.exports = (app, settings) => {
       for (let rev = baseRevision + 1; rev <= head; rev++) {
         edit = changeset.follow(await pad.getRevisionChangeset(rev), edit, false, pad.pool)
       }
-      await pad.appendRevision(changeset.checkRep(edit), authorId)
-      await updatePadClients(pad)
-      return snapshot(padId)
+      const revision = await pad.appendRevision(changeset.checkRep(edit), authorId)
+      if (revision !== head) await updatePadClients(pad)
+      return {...await snapshot(padId), priorRevision: head, editRevision: revision === head ? null : revision}
     })
     padUpdates.notify(padId)
+    res.json(result)
+  })
+
+  route(app, 'post', '/dopame/api/pads/:padId/undo', async (req, res) => {
+    const {padId} = req.params
+    if (!validPadId(padId)) throw new Error('Invalid Pad name')
+    await rejectReadOnly(padId, req.body)
+    const authorId = await authorFor(req.body)
+    const {firstRevision, lastRevision} = req.body
+    if (!Number.isSafeInteger(firstRevision) || !Number.isSafeInteger(lastRevision) ||
+      firstRevision < 1 || lastRevision < firstRevision) throw new Error('Invalid edit revisions')
+
+    const result = await writePad(padId, async () => {
+      if (!await pads.doesPadExist(padId)) throw new Error('Pad does not exist')
+      const pad = await pads.getPad(padId)
+      const head = pad.getHeadRevisionNumber()
+      if (lastRevision > head) throw new Error('Edit revision does not exist')
+      let original
+      for (let revision = firstRevision; revision <= lastRevision; revision++) {
+        if (await pad.getRevisionAuthor(revision) !== authorId) throw new Error('Cannot undo another author’s edit')
+        const step = await pad.getRevisionChangeset(revision)
+        original = original ? changeset.compose(original, step, pad.pool) : step
+      }
+      const before = await pad.getInternalRevisionAText(firstRevision - 1)
+      const inverse = changeset.inverse(
+        original, changeset.splitTextLines(before.text),
+        changeset.splitAttributionLines(before.attribs, before.text), pad.pool,
+      )
+      // Redo can restore text that had its author colors cleared.
+      const {oldLen, charBank, ops} = changeset.unpack(inverse)
+      const builder = new Builder(oldLen)
+      let inserted = 0
+      for (const op of changeset.deserializeOps(ops)) {
+        if (op.opcode === '+') {
+          const attributes = AttributeMap.fromString(op.attribs, pad.pool)
+          const text = charBank.slice(inserted, inserted + op.chars)
+          if (!attributes.get('author') && op.lines !== op.chars) attributes.set('author', authorId)
+          builder.insert(text, attributes.toString())
+          inserted += op.chars
+        } else if (op.opcode === '=') {
+          builder.keep(op.chars, op.lines, op.attribs)
+        } else {
+          builder.remove(op.chars, op.lines)
+        }
+      }
+      let edit = builder.toString()
+      for (let revision = lastRevision + 1; revision <= head; revision++) {
+        edit = changeset.follow(await pad.getRevisionChangeset(revision), edit, false, pad.pool)
+      }
+      const revision = await pad.appendRevision(changeset.checkRep(edit), authorId)
+      if (revision !== head) await updatePadClients(pad)
+      return {...await snapshot(padId), priorRevision: head, editRevision: revision === head ? null : revision}
+    })
+    if (result.editRevision != null) padUpdates.notify(padId)
     res.json(result)
   })
 
@@ -403,7 +460,7 @@ module.exports = (app, settings) => {
       }
       const revision = await pad.appendRevision(changeset.checkRep(edit), authorId)
       if (revision !== head) await updatePadClients(pad)
-      return {...await snapshot(padId), authorshipRevision: revision === head ? null : revision}
+      return {...await snapshot(padId), priorRevision: head, authorshipRevision: revision === head ? null : revision}
     })
     if (result.authorshipRevision != null) padUpdates.notify(padId)
     res.json(result)

@@ -53,6 +53,7 @@ const uiLanguage = (() => {
     'PDF 导出': 'PDF export',
     'DOCX 导出': 'DOCX export',
     '正在生成文件…': 'Preparing file…',
+    '其他窗口已修改 Pad，无法安全撤销这次编辑。': 'The Pad changed in another window. This edit could not be safely undone.',
     '文件已生成 · {0} KB': 'File ready · {0} KB',
     '导出 Etherpad 归档': 'Export Etherpad archive',
     '导出此修订 Etherpad 归档': 'Export this revision as an Etherpad archive',

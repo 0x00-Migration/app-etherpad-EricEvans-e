@@ -112,11 +112,14 @@ const state = {
   revisionCount: 0,
   dirty: false,
   saving: false,
-  authorshipEdit: null,
+  serverEdit: null,
   composing: false,
   inputBefore: null,
   undoStack: [],
   redoStack: [],
+  pendingUndoEntries: new Set(),
+  undoEditGroup: null,
+  remoteEditGeneration: 0,
   undoGroupAt: 0,
   undoGroupKind: '',
   timer: null,
@@ -503,39 +506,70 @@ function bindSettingsForm() {
   })
 }
 
-function saveUndoState(html, group = 'command') {
-  if (!state.undoStack.length || state.undoStack[state.undoStack.length - 1] !== html) {
-    state.undoStack.push(html)
+function saveUndoState(value, group = 'command') {
+  const entry = typeof value === 'string' ? {
+    html: value,
+    generation: state.remoteEditGeneration,
+  } : value
+  if (entry.html === undefined || state.undoStack.at(-1)?.html !== entry.html) {
+    state.undoStack.push(entry)
     if (state.undoStack.length > 100) state.undoStack.shift()
   }
+  state.undoEditGroup = entry.html === undefined ? null : state.undoStack.at(-1)
   state.redoStack.length = 0
   state.undoGroupAt = Date.now()
   state.undoGroupKind = group
 }
 
 function restoreUndoState(from, to) {
-  if (from.length === 0 || state.authorshipEdit) return
+  if (from.length === 0 || state.serverEdit) return
   const entry = from[from.length - 1]
-  if (typeof entry !== 'string') {
-    void applyAuthorshipEdit({undoRevision: entry.authorshipRevision}).then((result) => {
-      if (!result) return
-      from.pop()
-      if (result.authorshipRevision != null) to.push({authorshipRevision: result.authorshipRevision})
+  void applyServerEdit(async () => {
+    if (entry.authorshipRevision != null) {
+      return request(padUrl('/authorship'), {
+        method: 'POST',
+        body: JSON.stringify({undoRevision: entry.authorshipRevision, ...identity()}),
+      })
+    }
+    const changedRemotely = entry.generation !== state.remoteEditGeneration
+    if (changedRemotely && entry.firstRevision != null && !entry.unmappedEdit) {
+      return request(padUrl('/undo'), {
+        method: 'POST',
+        body: JSON.stringify({firstRevision: entry.firstRevision, lastRevision: entry.lastRevision, ...identity()}),
+      })
+    }
+    if (changedRemotely) {
+      throw new Error(uiLanguage.get('其他窗口已修改 Pad，无法安全撤销这次编辑。'))
+    }
+    return request(padUrl(), {
+      method: 'PUT',
+      body: JSON.stringify({html: entry.html, baseRevision: state.baseRevision, requireCurrentRevision: true, ...identity()}),
     })
-    return
-  }
-  const current = editor.innerHTML
-  to.push(current)
-  editor.innerHTML = from.pop()
-  updateLineNumbers()
-  const range = document.createRange()
-  range.selectNodeContents(editor)
-  range.collapse(false)
-  selectRange(range)
-  debounceSave()
+  }, (result, before) => {
+    from.pop()
+    state.undoGroupKind = ''
+    state.undoEditGroup = null
+    if (entry.authorshipRevision != null) {
+      if (result.authorshipRevision != null) to.push({authorshipRevision: result.authorshipRevision})
+    } else if (result.editRevision != null) {
+      to.push({
+        html: before,
+        generation: state.remoteEditGeneration,
+        firstRevision: result.editRevision,
+        lastRevision: result.editRevision,
+      })
+    }
+  })
+}
+
+function noteRemoteEdit() {
+  state.remoteEditGeneration++
+  state.undoGroupKind = ''
+  state.undoEditGroup = null
 }
 
 const debounceSave = () => {
+  if (state.undoEditGroup) state.pendingUndoEntries.add(state.undoEditGroup)
   state.dirty = true
   setSyncStatus('pending', '本地更改尚未同步…')
   clearTimeout(state.timer)
@@ -545,9 +579,22 @@ const debounceSave = () => {
 async function savePad() {
   if (!state.padId || state.saving || state.composing || !state.dirty) return
   const html = editor.innerHTML
+  const baseRevision = state.baseRevision
+  const historyEntries = state.pendingUndoEntries
+  state.pendingUndoEntries = new Set()
   state.saving = true
   try {
-    const result = await request(padUrl(), {method: 'PUT', body: JSON.stringify({html, baseRevision: state.baseRevision, ...identity()})})
+    const result = await request(padUrl(), {method: 'PUT', body: JSON.stringify({html, baseRevision, ...identity()})})
+    if (result.priorRevision > baseRevision) noteRemoteEdit()
+    if (result.editRevision != null) {
+      for (const entry of historyEntries) {
+        if (historyEntries.size > 1 || (entry.lastRevision != null && entry.lastRevision + 1 !== result.editRevision)) {
+          entry.unmappedEdit = true
+        }
+        entry.firstRevision ??= result.editRevision
+        entry.lastRevision = result.editRevision
+      }
+    }
     state.dirty = editor.innerHTML !== html
     state.baseRevision = result.revisionCount - 1
     state.observedRevision = Math.max(state.observedRevision, state.baseRevision)
@@ -559,6 +606,7 @@ async function savePad() {
     if (state.pendingRemote && state.pendingRemote.revision <= state.baseRevision) {
       state.pendingRemote = null
     } else if (!state.dirty && state.pendingRemote) {
+      noteRemoteEdit()
       replaceEditor(state.pendingRemote.html)
       state.baseRevision = state.pendingRemote.revision
       state.pendingRemote = null
@@ -567,11 +615,14 @@ async function savePad() {
     updateRevisionSlider(result.revisionCount)
     updateLineNumbers()
   } catch (error) {
+    for (const entry of historyEntries) state.pendingUndoEntries.add(entry)
     setSyncStatus('error', '同步失败：{0}', error.message)
     try {
       const latest = await request(padUrl())
       const latestRevision = latest.revisionCount - 1
       if (latestRevision > state.baseRevision) {
+        noteRemoteEdit()
+        for (const entry of historyEntries) entry.unmappedEdit = true
         state.baseRevision = latestRevision
         state.observedRevision = Math.max(state.observedRevision, latestRevision)
       }
@@ -631,7 +682,8 @@ async function refreshPad(padId, controller) {
       const revision = update.revisionCount - 1
       state.observedRevision = Math.max(state.observedRevision, revision)
       updateRevisionSlider(update.revisionCount)
-      if (update.html !== undefined && revision > state.baseRevision && !state.dirty && !state.saving && !state.composing && !state.authorshipEdit) {
+      if (update.html !== undefined && revision > state.baseRevision && !state.dirty && !state.saving && !state.composing && !state.serverEdit) {
+        noteRemoteEdit()
         replaceEditor(authorAwareHtml(update))
         state.baseRevision = revision
         state.pendingRemote = null
@@ -677,6 +729,9 @@ async function openPad(padId, {readOnlyId = null, deletionToken = null} = {}) {
   state.usersOpen = false
   state.undoStack.length = 0
   state.redoStack.length = 0
+  state.pendingUndoEntries.clear()
+  state.undoEditGroup = null
+  state.remoteEditGeneration = 0
   state.undoGroupAt = 0
   state.undoGroupKind = ''
   chatList.replaceChildren()
@@ -803,8 +858,8 @@ createForm.addEventListener('submit', async (event) => {
   }
 })
 
-async function finishSaving({waitForAuthorship = true} = {}) {
-  if (waitForAuthorship) await state.authorshipEdit
+async function finishSaving({waitForServerEdit = true} = {}) {
+  if (waitForServerEdit) await state.serverEdit
   while (state.saving) await new Promise((resolve) => setTimeout(resolve, 30))
   if (!state.dirty) return
   clearTimeout(state.timer)
@@ -830,7 +885,7 @@ $('#new-pad').addEventListener('click', async () => {
 })
 
 editor.addEventListener('beforeinput', (event) => {
-  if (state.authorshipEdit) {
+  if (state.serverEdit) {
     event.preventDefault()
     return
   }
@@ -866,7 +921,7 @@ editor.addEventListener('input', (event) => {
 })
 editor.addEventListener('keydown', (event) => {
   if (editor.contentEditable === 'false' || state.composing || event.isComposing) return
-  if (state.authorshipEdit) {
+  if (state.serverEdit) {
     if (event.key !== 'Tab') event.preventDefault()
     return
   }
@@ -1320,7 +1375,7 @@ function editSelectedLines(duplicate) {
 }
 
 function applyFormat(command) {
-  if (editor.contentEditable === 'false' || state.authorshipEdit) return
+  if (editor.contentEditable === 'false' || state.serverEdit) return
   if (command === 'undo' || command === 'redo') {
     const undo = command === 'undo'
     restoreUndoState(undo ? state.undoStack : state.redoStack, undo ? state.redoStack : state.undoStack)
@@ -1350,36 +1405,52 @@ function applyFormat(command) {
 const clearAuthorshipModal = $('#clear-authorship-modal')
 const clearAuthorshipButton = $('[data-command="clearAuthorship"]')
 
-function applyAuthorshipEdit(change) {
-  if (state.authorshipEdit || state.readOnlyId || state.composing || !state.padId) return Promise.resolve(null)
+function applyServerEdit(edit, complete = () => {}) {
+  if (state.serverEdit || state.readOnlyId || state.composing || !state.padId) return Promise.resolve(null)
   const operation = (async () => {
     try {
-      await finishSaving({waitForAuthorship: false})
+      await finishSaving({waitForServerEdit: false})
       setSyncStatus('pending', '本地更改尚未同步…')
-      const result = await request(padUrl('/authorship'), {
-        method: 'POST',
-        body: JSON.stringify({baseRevision: state.baseRevision, ...change, ...identity()}),
-      })
+      const baseRevision = state.baseRevision
+      const before = editor.innerHTML
+      const result = await edit()
+      if (result.priorRevision > baseRevision) noteRemoteEdit()
       state.baseRevision = result.revisionCount - 1
       state.observedRevision = Math.max(state.observedRevision, state.baseRevision)
       let html = authorAwareHtml(result)
       if (state.pendingRemote?.revision > state.baseRevision) {
+        noteRemoteEdit()
         state.baseRevision = state.pendingRemote.revision
         html = state.pendingRemote.html
       }
       state.pendingRemote = null
       replaceEditor(html)
+      state.emptyEditorPlaceholder = editor.childNodes.length === 1 && editor.firstChild.nodeName === 'BR'
       updateRevisionSlider(state.baseRevision + 1)
+      complete(result, before)
       setSyncStatus('ready', '已同步 · 实时协作已开启')
       return result
     } catch (error) {
+      if (!state.dirty && state.pendingRemote?.revision > state.baseRevision) {
+        noteRemoteEdit()
+        state.baseRevision = state.pendingRemote.revision
+        replaceEditor(state.pendingRemote.html)
+        state.pendingRemote = null
+      }
       setSyncStatus('error', '同步失败：{0}', error.message)
       showAppError(error)
       return null
     }
   })()
-  state.authorshipEdit = operation
-  return operation.finally(() => { state.authorshipEdit = null })
+  state.serverEdit = operation
+  return operation.finally(() => { state.serverEdit = null })
+}
+
+function applyAuthorshipEdit(change) {
+  return applyServerEdit(() => request(padUrl('/authorship'), {
+    method: 'POST',
+    body: JSON.stringify({baseRevision: state.baseRevision, ...change, ...identity()}),
+  }))
 }
 
 function clearAuthorshipSelection(range, confirmWhole = true) {

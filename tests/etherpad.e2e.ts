@@ -764,3 +764,85 @@ test('duplicates and deletes whole editor lines from the keyboard', async ({app}
     return (await response.json()).savedRevisions.length
   }, padId)).toBe(1)
 })
+
+test('undo and redo preserve another window’s changes', async ({app}) => {
+  const window = app!
+  const padId = 'collaboration-undo'
+  await expect(window.getByRole('button', {name: '新建 Pad'})).toBeEnabled({timeout: 90000})
+  await window.getByLabel('Pad 名称').fill(padId)
+  await window.getByRole('button', {name: '新建 Pad'}).click()
+  await window.getByRole('button', {name: '我已保存'}).click()
+  const editor = window.locator('#editor')
+  const sync = window.locator('#sync-status')
+  const remoteEdit = (html: string) => editor.evaluate(async (_editor, {padId, html}) => {
+    const path = `/dopame/api/pads/${padId}`
+    const {revisionCount} = await fetch(path).then((response) => response.json())
+    const response = await fetch(path, {
+      method: 'PUT',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({html, baseRevision: revisionCount - 1, mapper: 'another-window', name: 'Collaborator'}),
+    })
+    if (!response.ok) throw new Error(await response.text())
+  }, {padId, html})
+  await editor.click()
+  await window.keyboard.type('Local')
+  await expect(sync).toHaveAttribute('data-state', 'ready')
+  await remoteEdit('<p>Local remote</p>')
+  await expect(editor).toContainText('remote')
+  await window.getByRole('button', {name: '撤销'}).click()
+  await expect(sync).toHaveAttribute('data-state', 'ready')
+  await expect(editor).toContainText('remote')
+  await expect(editor).not.toContainText('Local')
+  await remoteEdit('<p> remote latest</p>')
+  await expect(editor).toContainText('latest')
+  await window.getByRole('button', {name: '重做'}).click()
+  await expect(sync).toHaveAttribute('data-state', 'ready')
+  await expect(editor).toContainText('Local')
+  await expect(editor).toContainText('remote latest')
+  await editor.evaluate((area) => {
+    const range = document.createRange()
+    const node = document.createTreeWalker(area, NodeFilter.SHOW_TEXT).nextNode()!
+    range.setStart(node, 0)
+    range.setEnd(node, 'Local'.length)
+    getSelection()!.removeAllRanges()
+    getSelection()!.addRange(range)
+  })
+  await window.getByRole('button', {name: '加粗'}).click()
+  await expect(sync).toHaveAttribute('data-state', 'ready')
+  await expect(editor.locator('strong')).toHaveText('Local')
+  await remoteEdit('<p><strong>Local</strong> remote latest continues</p>')
+  await expect(editor).toContainText('continues')
+  await window.getByRole('button', {name: '撤销'}).click()
+  await expect(sync).toHaveAttribute('data-state', 'ready')
+  await expect(editor.locator('strong')).toHaveCount(0)
+  await expect(editor).toContainText('Local')
+  await expect(editor).toContainText('remote latest')
+
+  const consecutive = await editor.evaluate(async () => {
+    const local = {mapper: 'grouped-undo-local', name: 'Local'}
+    const remote = {mapper: 'grouped-undo-remote', name: 'Remote'}
+    const id = 'collaboration-grouped-undo'
+    const path = `/dopame/api/pads/${id}`
+    const write = (url: string, method: string, data: object) => fetch(url, {
+      method, headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data),
+    })
+    const created = await write('/dopame/api/pads', 'POST', {padId: id, ...local}).then((response) => response.json())
+    const first = await write(path, 'PUT', {baseRevision: created.revisionCount - 1, html: 'One', ...local})
+      .then((response) => response.json())
+    const last = await write(path, 'PUT', {baseRevision: first.editRevision, html: 'One Two', ...local})
+      .then((response) => response.json())
+    await write(path, 'PUT', {baseRevision: last.editRevision, html: 'One Two Three', ...remote})
+    const stale = await write(path, 'PUT', {
+      baseRevision: last.editRevision, html: '', requireCurrentRevision: true, ...local,
+    })
+    const undone = await write(`${path}/undo`, 'POST', {
+      firstRevision: first.editRevision, lastRevision: last.editRevision, ...local,
+    })
+    const value = await undone.json()
+    return {staleRejected: !stale.ok, undone: undone.ok, text: value.html}
+  })
+  assert.equal(consecutive.staleRejected, true)
+  assert.equal(consecutive.undone, true)
+  assert.match(consecutive.text, /Three/)
+  assert.doesNotMatch(consecutive.text, /One|Two/)
+})
