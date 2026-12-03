@@ -658,6 +658,83 @@ test('creates, formats, replays and exports a pad', {timeout: 180000}, async ({a
   await expect(window.locator('#export-status')).toContainText(`${padId}.docx`)
 })
 
+test('keeps chat history, unread counts and the reader’s scroll position', async ({app}) => {
+  const window = app!
+  const id = 'chat-history-qa'
+  const toggle = window.locator('#chat-toggle')
+  const messages = window.locator('#chat-messages')
+  await expect(window.getByRole('button', {name: '新建 Pad'})).toBeEnabled({timeout: 90000})
+  await window.locator('body').evaluate(async (_body, padId) => {
+    const identity = {mapper: 'archive-chat-qa-author', name: 'Historical author'}
+    const post = async (url: string, data: object) => {
+      const response = await fetch(url, {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({...identity, ...data}),
+      })
+      if (!response.ok) throw new Error(await response.text())
+    }
+    await post('/dopame/api/pads', {padId})
+    for (let index = 1; index <= 105; index++) {
+      await post(`/dopame/api/pads/${padId}/chat`, {text: `Historical message ${index}.`})
+    }
+  }, id)
+  await window.getByLabel('Pad 名称').fill(id)
+  await window.getByRole('button', {name: '新建 Pad'}).click()
+  await expect(window.getByRole('heading', {name: id})).toBeVisible()
+  await expect(messages.locator('li')).toHaveCount(100)
+  await expect(messages.locator('li').first()).toContainText('Historical message 6.')
+  await expect(window.locator('#chat-count')).toHaveText('0')
+
+  const sendFromPeer = (text: string) => window.locator('body').evaluate(async (_body, {id, text}) => {
+    const response = await fetch(`/dopame/api/pads/${id}/chat`, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        mapper: localStorage.getItem('etherpad.author-mapper'), name: 'Dopame 用户',
+        sessionId: 'another-chat-window', text,
+      }),
+    })
+    if (!response.ok) throw new Error(await response.text())
+  }, {id, text})
+  await sendFromPeer('New message while closed')
+  await expect(window.locator('#chat-count')).toHaveText('1')
+  await toggle.click()
+  await expect(window.locator('#chat-count')).toHaveText('0')
+  await expect(messages.locator('time').last()).toHaveAttribute('datetime', /^\d{4}-\d{2}-\d{2}T/)
+  const gap = () => messages.evaluate((list) => list.scrollHeight - list.clientHeight - list.scrollTop)
+  await expect.poll(gap).toBeLessThan(24)
+
+  await messages.evaluate((list) => { list.scrollTop = 0 })
+  await sendFromPeer('New while reading older messages')
+  await expect(messages.locator('li').last()).toContainText('New while reading older messages')
+  assert.equal(await messages.evaluate((list) => list.scrollTop), 0)
+  await window.getByRole('button', {name: '加载更早消息'}).click()
+  await expect(messages.locator('li').first()).toContainText('Historical message 1.')
+  await expect(messages.locator('li')).toHaveCount(107)
+  assert.ok(await messages.evaluate((list) => list.scrollTop) > 0)
+  await expect(window.locator('#chat-load-older')).toBeHidden()
+
+  await window.locator('body').evaluate(() => {
+    const originalFetch = globalThis.fetch.bind(globalThis)
+    const waitForClose = new Promise<void>((resolve) => {
+      document.querySelector('#close-chat')!.addEventListener('click', () => resolve(), {once: true})
+    })
+    globalThis.fetch = async (input, init) => {
+      if (init?.method === 'POST' && input.toString().endsWith('/chat')) {
+        globalThis.fetch = originalFetch
+        await waitForClose
+      }
+      return originalFetch(input, init)
+    }
+  })
+  await window.getByLabel('聊天消息').fill('Sent here')
+  await window.getByRole('button', {name: '发送'}).click()
+  await window.getByRole('button', {name: '收起聊天'}).click()
+  await expect(window.locator('#chat-panel')).toBeHidden()
+  await expect(messages.locator('li').last()).toContainText('Sent here')
+  await expect(window.locator('#chat-count')).toHaveText('0')
+})
+
 test('embeds selectable Chinese text in PDF exports', async ({app}) => {
   const window = app!
   await expect(window.getByRole('button', {name: '新建 Pad'})).toBeEnabled({timeout: 90000})

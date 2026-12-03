@@ -258,7 +258,8 @@
           <h2>Pad 聊天</h2>
           <button id="close-chat" class="quiet" type="button" aria-label="收起聊天">收起</button>
         </div>
-        <ol id="chat-messages" class="chat-messages" aria-live="polite"></ol>
+        <button id="chat-load-older" class="quiet is-hidden" type="button">加载更早消息</button>
+        <ol id="chat-messages" class="chat-messages" aria-live="polite" aria-label="聊天记录" tabindex="0"></ol>
         <form id="chat-form" class="chat-form">
           <label class="visually-hidden" for="chat-message">聊天消息</label>
           <input id="chat-message" maxlength="4000" placeholder="输入消息…" autocomplete="off">

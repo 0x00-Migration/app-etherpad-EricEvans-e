@@ -28,7 +28,9 @@ const revisionSlider = $('#revision-slider')
 const revisionLabel = $('#revision-label')
 const revisionPreview = $('#revision-preview')
 const chatList = $('#chat-messages')
+const chatLoadOlder = $('#chat-load-older')
 const chatInput = $('#chat-message')
+const chatSubmit = $('#chat-form button[type="submit"]')
 const chatError = $('#chat-error')
 const exportPanel = $('#export-panel')
 const exportActions = $('#export-actions')
@@ -130,6 +132,8 @@ const state = {
   updatesController: null,
   presenceTimer: null,
   chatHead: -1,
+  chatBefore: 0,
+  chatUnread: 0,
   chatOpen: false,
   usersOpen: false,
   chatAndUsersPinned: false,
@@ -280,6 +284,7 @@ uiLanguage.initialize(readUserSettings().lang)
 
 function applyViewSettings(options) {
   uiLanguage.use(options.lang)
+  const chatWasOpen = !chatPanel.hidden
   const showChat = options.showChat !== false
   state.chatAndUsersPinned = showChat && !!options.chatAndUsers
   editor.dir = options.rtlIsTrue ? 'rtl' : 'ltr'
@@ -304,8 +309,14 @@ function applyViewSettings(options) {
     setHidden(chatPanel, !state.chatOpen)
   }
   setHidden(usersPanel, !state.chatAndUsersPinned && !state.usersOpen)
-  chatToggle.setAttribute('aria-expanded', String(state.chatOpen))
-  uiLanguage.label(chatToggle, state.chatOpen ? '关闭聊天' : '打开聊天')
+  if (!historyPanel.hidden) {
+    setHidden(chatPanel, true)
+    setHidden(chatToggle, true)
+  } else if (state.chatOpen) {
+    state.chatUnread = 0
+    if (!chatWasOpen) scrollChatToEnd()
+  }
+  updateChatToggle()
 }
 
 function effectiveViewSettings(options = state.padSettings, user = readUserSettings()) {
@@ -668,32 +679,87 @@ function updateRevisionSlider(count) {
   revisionSlider.max = String(Math.max(0, count - 1))
 }
 
-function appendChatMessages(messages) {
-  for (const message of messages) {
-    if (message.index <= state.chatHead) continue
-    const item = document.createElement('li')
-    const author = document.createElement('strong')
-    if (message.userName) author.textContent = `${message.userName}：`
-    else uiLanguage.text(author, '协作者')
-    item.append(author, document.createTextNode(message.text))
-    chatList.append(item)
-    state.chatHead = Math.max(state.chatHead, message.index ?? state.chatHead + 1)
+function updateChatToggle() {
+  chatCount.textContent = String(state.chatUnread)
+  chatToggle.classList.toggle('has-unread', state.chatUnread > 0)
+  chatToggle.setAttribute('aria-expanded', String(!chatPanel.hidden && !chatPanel.classList.contains('panel-closing')))
+  if (state.chatOpen) uiLanguage.label(chatToggle, '关闭聊天')
+  else if (state.chatUnread) uiLanguage.label(chatToggle, '打开聊天（{0} 条未读）', state.chatUnread)
+  else uiLanguage.label(chatToggle, '打开聊天')
+}
+
+function chatMessageItem(message) {
+  const item = document.createElement('li')
+  const author = document.createElement('strong')
+  if (message.userName) author.textContent = message.userName
+  else uiLanguage.text(author, '协作者')
+  item.append(author)
+  const date = new Date(message.time)
+  if (Number.isFinite(message.time) && Number.isFinite(date.valueOf())) {
+    const time = document.createElement('time')
+    time.dateTime = date.toISOString()
+    time.textContent = `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
+    time.title = date.toLocaleString(document.documentElement.lang)
+    item.append(time)
   }
-  chatCount.textContent = String(chatList.childElementCount)
-  const ownPrefix = `${state.authorName}：`
-  const ownMessages = [...chatList.children].filter((item) => item.textContent?.startsWith(ownPrefix)).length
-  chatToggle.dataset.unread = String(Math.max(0, chatList.childElementCount - ownMessages))
+  item.append(document.createTextNode(` ${message.text ?? ''}`))
+  return item
+}
+
+function scrollChatToEnd() {
+  chatList.scrollTop = chatList.scrollHeight
+}
+
+function appendChatMessages(messages, head) {
+  const incoming = messages.filter(({index}) => index > state.chatHead)
+  state.chatHead = Math.max(state.chatHead, head)
+  if (!incoming.length) return
+  const visible = state.chatOpen && !chatPanel.hidden && historyPanel.hidden
+  const follow = visible && chatList.scrollHeight - chatList.clientHeight - chatList.scrollTop <= 24
+  chatList.append(...incoming.map(chatMessageItem))
+  if (follow) scrollChatToEnd()
+  if (!visible) {
+    state.chatUnread += incoming.filter(({customMetadata}) => customMetadata?.dopameChatSession !== presenceSessionId).length
+    updateChatToggle()
+  }
+}
+
+async function loadChatHistory(controller, {before, limit, initial = false}) {
+  const {signal} = controller
+  chatLoadOlder.disabled = true
+  try {
+    const page = await request(padUrl(`/chat?before=${before}&limit=${limit}`), {signal})
+    if (signal.aborted) return
+    const previousHeight = chatList.scrollHeight
+    const previousTop = chatList.scrollTop
+    chatList.prepend(...page.messages.map(chatMessageItem))
+    state.chatBefore = page.before
+    setHidden(chatLoadOlder, state.chatBefore === 0)
+    if (!chatPanel.hidden) {
+      if (initial) scrollChatToEnd()
+      else chatList.scrollTop = previousTop + chatList.scrollHeight - previousHeight
+    }
+  } catch (error) {
+    if (!signal.aborted) {
+      chatError.textContent = error.message
+      state.chatBefore = before
+      setHidden(chatLoadOlder, before === 0)
+    }
+  } finally {
+    if (!signal.aborted) chatLoadOlder.disabled = false
+  }
 }
 
 async function refreshChat() {
   const padId = state.padId
   if (!padId) return
+  const controller = state.updatesController
   try {
-    const result = await request(padUrl(`/chat?after=${state.chatHead}`))
-    if (padId !== state.padId) return
-    appendChatMessages(result.messages)
+    const result = await request(padUrl(`/chat?after=${state.chatHead}`), {signal: controller.signal})
+    if (controller !== state.updatesController) return
+    appendChatMessages(result.messages, result.head)
   } catch (error) {
-    chatError.textContent = error.message
+    if (controller === state.updatesController) chatError.textContent = error.message
   }
 }
 
@@ -702,7 +768,7 @@ async function refreshPad(padId, controller) {
   while (state.padId === padId && !signal.aborted) {
     try {
       const update = await request(padUrl(`/updates?revision=${state.observedRevision}&chatAfter=${state.chatHead}`), {signal})
-      if (state.padId !== padId) return
+      if (signal.aborted || state.padId !== padId) return
       if (!update) {
         if (syncStatus.dataset.state === 'error' && !state.dirty && !state.saving) setSyncStatus('ready', '已连接 · 实时协作已开启')
         continue
@@ -722,7 +788,7 @@ async function refreshPad(padId, controller) {
           state.pendingRemote = {revision, html: authorAwareHtml(update)}
         }
       }
-      appendChatMessages(update.messages)
+      appendChatMessages(update.messages, update.chatHead)
     } catch (error) {
       if (signal.aborted || state.padId !== padId) return
       setSyncStatus('error', '连接中断：{0}', error.message)
@@ -754,7 +820,10 @@ async function openPad(padId, {readOnlyId = null, deletionToken = null} = {}) {
   state.baseRevision = pad.revisionCount - 1
   state.observedRevision = state.baseRevision
   state.pendingRemote = null
-  state.chatHead = -1
+  state.chatHead = pad.chatHead ?? -1
+  state.chatBefore = 0
+  state.chatUnread = 0
+  state.chatOpen = false
   state.usersOpen = false
   state.undoStack.length = 0
   state.redoStack.length = 0
@@ -766,7 +835,10 @@ async function openPad(padId, {readOnlyId = null, deletionToken = null} = {}) {
   state.undoGroupAt = 0
   state.undoGroupKind = ''
   chatList.replaceChildren()
-  chatCount.textContent = '0'
+  chatInput.value = ''
+  chatError.textContent = ''
+  chatSubmit.disabled = false
+  setHidden(chatLoadOlder, true)
   state.dirty = false
   editor.innerHTML = authorAwareHtml(pad)
   state.emptyEditorPlaceholder = editor.textContent.trim() === ''
@@ -783,7 +855,7 @@ async function openPad(padId, {readOnlyId = null, deletionToken = null} = {}) {
   setHidden(sharePanel, true)
   setHidden(usersPanel, true)
   setHidden(chatPanel, !state.chatOpen)
-  chatToggle.setAttribute('aria-expanded', String(state.chatOpen))
+  updateChatToggle()
   setSyncStatus('ready', '已连接 · 实时协作已开启')
   updateRevisionSlider(pad.revisionCount)
   const controller = new AbortController()
@@ -791,7 +863,7 @@ async function openPad(padId, {readOnlyId = null, deletionToken = null} = {}) {
   void refreshPad(name, controller)
   if (!state.readOnlyId) rememberPad(name)
   setWindowTitle(`${name} · Etherpad`)
-  void refreshChat()
+  if (state.chatHead >= 0) void loadChatHistory(controller, {before: state.chatHead + 1, limit: 100, initial: true})
   await loadSettings()
   for (const button of document.querySelectorAll('#pad-toolbar button')) {
     button.disabled = !!state.readOnlyId && !['open-history', 'open-import-export', 'open-share', 'new-pad', 'open-users'].includes(button.id)
@@ -1708,6 +1780,11 @@ function returnToLivePad({updateUrl = true} = {}) {
   setHidden($('#pad-live-view'), false)
   setHidden(chatToggle, state.readOnlyId != null || readUserSettings().showChat === false || state.chatAndUsersPinned)
   setHidden(chatPanel, !state.chatOpen || (chatToggle.hidden && !state.chatAndUsersPinned))
+  if (!chatPanel.hidden) {
+    state.chatUnread = 0
+    scrollChatToEnd()
+  }
+  updateChatToggle()
   setHidden(usersPanel, !state.chatAndUsersPinned && !state.usersOpen)
   state.historyRevision = null
   updateRevisionSlider(state.revisionCount)
@@ -2012,20 +2089,31 @@ for (const [buttonId, panel, closeId] of padPanels) {
   $(`#${closeId}`).addEventListener('click', () => dismissPadPanel(panel, buttonId))
 }
 
-chatToggle.addEventListener('click', () => {
-  if (state.chatOpen) return dismissChat()
+function openChat() {
   state.chatOpen = true
+  state.chatUnread = 0
   setHidden(chatPanel, false)
-  chatToggle.setAttribute('aria-expanded', 'true')
-  uiLanguage.label(chatToggle, '关闭聊天')
+  updateChatToggle()
+  scrollChatToEnd()
+  chatInput.focus()
+}
+chatToggle.addEventListener('click', () => {
+  if (state.chatOpen) dismissChat()
+  else openChat()
 })
 function dismissChat() {
   state.chatOpen = false
-  chatToggle.setAttribute('aria-expanded', 'false')
-  uiLanguage.label(chatToggle, '打开聊天')
   dismissPanel(chatPanel, chatToggle)
+  updateChatToggle()
 }
 $('#close-chat').addEventListener('click', dismissChat)
+chatLoadOlder.addEventListener('click', async () => {
+  if (!state.chatBefore || chatLoadOlder.disabled) return
+  const controller = state.updatesController
+  chatError.textContent = ''
+  await loadChatHistory(controller, {before: state.chatBefore, limit: 20})
+  if (controller === state.updatesController && chatLoadOlder.hidden) chatList.focus({preventScroll: true})
+})
 
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape' || event.defaultPrevented) return
@@ -2143,14 +2231,23 @@ bindSettingsForm()
 $('#chat-form').addEventListener('submit', async (event) => {
   event.preventDefault()
   chatError.textContent = ''
-  const text = chatInput.value.trim()
-  if (!text) return
+  const draft = chatInput.value
+  const text = draft.trim()
+  if (!text || chatSubmit.disabled || state.readOnlyId || !state.padId) return
+  const controller = state.updatesController
+  chatSubmit.disabled = true
   try {
-    await request(padUrl('/chat'), {method: 'POST', body: JSON.stringify({text, ...identity()})})
-    chatInput.value = ''
+    await request(padUrl('/chat'), {
+      method: 'POST',
+      body: JSON.stringify({text, sessionId: presenceSessionId, ...identity()}),
+    })
+    if (controller !== state.updatesController) return
+    if (chatInput.value === draft) chatInput.value = ''
     await refreshChat()
   } catch (error) {
-    chatError.textContent = error.message
+    if (controller === state.updatesController) chatError.textContent = error.message
+  } finally {
+    if (controller === state.updatesController) chatSubmit.disabled = false
   }
 })
 

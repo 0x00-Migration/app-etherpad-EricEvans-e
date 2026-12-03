@@ -41,7 +41,8 @@ module.exports = (app, settings) => {
   const {Builder} = coreRequire('./static/js/Builder.ts')
   const {default: AttributeMap} = coreRequire('./static/js/AttributeMap.ts')
   const {collectPadHTML} = coreRequire('./node/utils/ImportHtml.ts')
-  const {updatePadClients} = coreRequire('./node/handler/PadMessageHandler.ts')
+  const {updatePadClients, sendChatMessageToPadClients} = coreRequire('./node/handler/PadMessageHandler.ts')
+  const {ChatMessage} = coreRequire('./static/js/ChatMessage.ts')
   const writes = new Map()
   const padUpdates = createPadUpdateSignal()
   const activePresence = new Map()
@@ -56,11 +57,12 @@ module.exports = (app, settings) => {
 
   async function snapshot(padId) {
     const {revisions: head} = await api.getRevisionsCount(padId)
-    const [{html}, authorHtml] = await Promise.all([
+    const [{html}, authorHtml, {chatHead}] = await Promise.all([
       api.getHTML(padId, String(head)),
       exportedHtml(padId, head),
+      api.getChatHead(padId),
     ])
-    return {padId, html: bodyFragment(html), authorHtml: bodyFragment(authorHtml), revisionCount: head + 1}
+    return {padId, html: bodyFragment(html), authorHtml: bodyFragment(authorHtml), revisionCount: head + 1, chatHead}
   }
 
   async function revisionData(padId) {
@@ -111,12 +113,22 @@ module.exports = (app, settings) => {
   async function readMessages(padId, after, head) {
     const start = Math.max(0, after + 1)
     if (head < start) return []
-    const result = await api.getChatHistory(padId, start, head)
-    return (result.messages || []).map((message, index) => ({
-      ...message,
-      index: start + index,
-      userName: message.displayName || message.userName,
-    }))
+    const pad = await pads.getPad(padId)
+    const messages = []
+    for (let index = start; index <= head; index += 100) {
+      const length = Math.min(100, head - index + 1)
+      const page = await Promise.all(Array.from({length}, async (_, offset) => {
+        const message = await pad.getChatMessage(index + offset)
+        if (!message) return null
+        return {
+          ...message,
+          index: index + offset,
+          userName: message.displayName,
+        }
+      }))
+      messages.push(...page.filter(Boolean))
+    }
+    return messages
   }
 
   function waitForPadUpdate(subscription, req, res) {
@@ -811,21 +823,42 @@ module.exports = (app, settings) => {
 
   route(app, 'get', '/dopame/api/pads/:padId/chat', async (req, res) => {
     if (!validPadId(req.params.padId)) throw new Error('Invalid pad name')
-    const {chatHead} = await api.getChatHead(req.params.padId)
+    const padId = req.params.padId
+    const {chatHead} = await api.getChatHead(padId)
+    if (req.query.before !== undefined) {
+      const before = Number(req.query.before)
+      const limit = Number(req.query.limit ?? 20)
+      if (!Number.isSafeInteger(before) || before < 0 ||
+          !Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new Error('Invalid chat history range')
+      const end = Math.min(chatHead, before - 1)
+      const start = Math.max(0, end - limit + 1)
+      const messages = await readMessages(padId, start - 1, end)
+      res.json({head: chatHead, before: start, messages})
+      return
+    }
     const after = Number(req.query.after ?? -1)
     if (!Number.isSafeInteger(after) || after < -1) throw new Error('Invalid chat cursor')
-    const messages = await readMessages(req.params.padId, after, chatHead)
+    const messages = await readMessages(padId, after, chatHead)
     res.json({head: chatHead, messages})
   })
 
   route(app, 'post', '/dopame/api/pads/:padId/chat', async (req, res) => {
     if (!validPadId(req.params.padId)) throw new Error('Invalid pad name')
     await rejectReadOnly(req.params.padId, req.body)
-    const text = req.body?.text
+    const {text, sessionId} = req.body || {}
     if (typeof text !== 'string' || !text.trim() || text.length > 4000) throw new Error('聊天消息需要为 1–4000 个字符')
+    if (sessionId != null && (typeof sessionId !== 'string' || !/^[A-Za-z0-9_-]{1,96}$/.test(sessionId))) {
+      throw new Error('Invalid chat session')
+    }
     const authorId = await authorFor(req.body)
-    await writePad(req.params.padId, () => api.appendChatMessage(req.params.padId, text.trim(), authorId, Date.now()))
-    padUpdates.notify(req.params.padId)
+    const padId = req.params.padId
+    await writePad(padId, async () => {
+      if (!await pads.doesPadExist(padId)) throw new Error('Pad does not exist')
+      const message = new ChatMessage(text.trim(), authorId, Date.now())
+      if (sessionId) message.customMetadata = {dopameChatSession: sessionId}
+      await sendChatMessageToPadClients(message, padId)
+    })
+    padUpdates.notify(padId)
     res.status(201).json({ok: true})
   })
 

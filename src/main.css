@@ -257,6 +257,7 @@ button.danger:hover { background: #bc1e2e; }
 
 .chat-toggle { position: fixed; z-index: 10; right: 22px; bottom: 20px; min-width: 112px; min-height: 48px; border: 1px solid #d4dce5; border-radius: 12px; background: #fff; box-shadow: 0 4px 18px #24364b1a; }
 .chat-toggle span { display: inline-flex; min-width: 20px; justify-content: center; color: var(--muted); }
+.chat-toggle.has-unread #chat-count { padding-inline: 4px; border-radius: 6px; background: var(--accent-deep); color: #111d18; }
 .chat-panel { position: fixed; z-index: 15; right: 22px; bottom: 78px; display: flex; width: min(390px,calc(100vw - 32px)); height: min(460px,calc(100vh - 110px)); flex-direction: column; padding: 14px; box-shadow: 0 14px 38px #15223530; }
 .editor-panel.chat-and-users .editor-layout { padding-right: max(calc(4.5% + 350px), 350px); }
 .editor-panel.chat-and-users #users-panel { position: fixed; z-index: 14; top: calc(var(--toolbar-height) + 12px); right: 18px; display: flex; width: 320px; max-height: 245px; flex-direction: column; overflow: auto; animation: none; }
@@ -264,8 +265,11 @@ button.danger:hover { background: #bc1e2e; }
 .editor-panel.chat-and-users #active-users { min-height: 0; overflow: auto; }
 .editor-panel.chat-and-users #chat-panel { top: calc(var(--toolbar-height) + 271px); right: 18px; bottom: 18px; width: 320px; height: auto; animation: none; }
 .editor-panel.chat-and-users #close-chat,.editor-panel.chat-and-users #close-users { display: none; }
-.chat-messages { min-height: 0; max-height: none; flex: 1; padding-left: 24px; overflow: auto; }
+.chat-panel > .subpanel-heading,.chat-panel > .chat-form,#chat-load-older { position: relative; z-index: 1; flex-shrink: 0; }
+.chat-messages { position: relative; z-index: 0; min-height: 0; max-height: none; flex: 1; padding-left: 24px; overflow: auto; }
 .chat-messages li { padding: 4px 0; overflow-wrap: anywhere; }
+.chat-messages time { margin-inline-start: 6px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+#chat-load-older { align-self: start; min-height: 30px; font-size: 13px; }
 .chat-form { flex: 0 0 auto; margin-top: 10px; }
 .app-error { position: fixed; z-index: 30; right: 20px; bottom: 20px; max-width: min(460px,calc(100vw - 40px)); padding: 12px 16px; border: 1px solid #efb6bc; border-radius: 8px; background: #fff1f2; color: #a51d2d; }
 .modal-backdrop { position:fixed; z-index:50; inset:0; display:grid; place-items:center; padding:18px; background:#14203355; }
