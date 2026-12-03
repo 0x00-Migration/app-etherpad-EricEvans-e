@@ -43,6 +43,9 @@ const importFileButton = $('#import-file-button')
 const docxMimeType = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
 const settingsPanel = $('#settings-panel')
 const sharePanel = $('#share-panel')
+const shareReadOnly = $('#share-readonly')
+const shareLink = $('#share-link')
+const shareEmbed = $('#share-embed')
 const usersPanel = $('#users-panel')
 const appError = $('#app-error')
 
@@ -101,6 +104,7 @@ for (const input of document.querySelectorAll('input')) {
 const state = {
   padId: null,
   readOnlyId: null,
+  shareReadOnlyId: null,
   deletionToken: null,
   canEditPadSettings: false,
   padWideSettingsEnabled: false,
@@ -308,7 +312,7 @@ function applyViewSettings(options) {
     state.chatOpen = !!options.alwaysShowChat
     setHidden(chatPanel, !state.chatOpen)
   }
-  setHidden(usersPanel, !state.chatAndUsersPinned && !state.usersOpen)
+  setHidden(usersPanel, !historyPanel.hidden || (!state.chatAndUsersPinned && !state.usersOpen))
   if (!historyPanel.hidden) {
     setHidden(chatPanel, true)
     setHidden(chatToggle, true)
@@ -737,7 +741,10 @@ async function loadChatHistory(controller, {before, limit, initial = false}) {
     setHidden(chatLoadOlder, state.chatBefore === 0)
     if (!chatPanel.hidden) {
       if (initial) scrollChatToEnd()
-      else chatList.scrollTop = previousTop + chatList.scrollHeight - previousHeight
+      else {
+        if (chatLoadOlder.hidden) chatList.focus({preventScroll: true})
+        chatList.scrollTop = previousTop + chatList.scrollHeight - previousHeight
+      }
     }
   } catch (error) {
     if (!signal.aborted) {
@@ -824,6 +831,9 @@ async function openPad(padId, {readOnlyId = null, deletionToken = null} = {}) {
   state.chatBefore = 0
   state.chatUnread = 0
   state.chatOpen = false
+  state.shareReadOnlyId = null
+  shareLink.value = ''
+  shareEmbed.value = ''
   state.usersOpen = false
   state.undoStack.length = 0
   state.redoStack.length = 0
@@ -888,7 +898,7 @@ async function openPad(padId, {readOnlyId = null, deletionToken = null} = {}) {
   if (state.readOnlyId) {
     document.body.dataset.padId = name
     document.body.dataset.readOnlyId = state.readOnlyId
-    history.replaceState(null, '', `/read-only/${encodeURIComponent(state.readOnlyId)}`)
+    history.replaceState(null, '', readOnlyPadPath(state.readOnlyId))
   } else {
     document.body.removeAttribute('data-read-only-id')
     document.body.removeAttribute('data-pad-id')
@@ -922,26 +932,33 @@ async function waitForBackend() {
 
 void waitForBackend()
 
+function readOnlyPadPath(readOnlyId) {
+  return `/read-only/${encodeURIComponent(readOnlyId)}`
+}
+
+function sharedRevision(route) {
+  const value = route.get('rev')
+  const revision = Number(value)
+  return /^\d+$/.test(value ?? '') && Number.isSafeInteger(revision) ? revision : null
+}
+
 async function openSharedPad(value) {
   const invalidLink = () => new Error(uiLanguage.get('请输入有效的 Etherpad 分享链接。'))
   let url
   try { url = new URL(value, location.origin) }
   catch { throw invalidLink() }
   if (url.origin !== location.origin) throw invalidLink()
+  const route = new URLSearchParams(url.hash.slice(1))
   const readOnlyId = /^\/read-only\/([^/]+)$/.exec(url.pathname)?.[1]
   if (readOnlyId) {
     const context = await request(`/dopame/api/read-only/${readOnlyId}`)
     await openPad(context.padId, {readOnlyId: context.readOnlyId})
-    return
+  } else {
+    const padId = route.get('pad')
+    if (url.pathname !== '/' || !padId) throw invalidLink()
+    await openPad(padId, {readOnlyId: route.get('readonly')})
   }
-  const route = new URLSearchParams(url.hash.slice(1))
-  const padId = route.get('pad')
-  if (url.pathname !== '/' || !padId) throw invalidLink()
-  await openPad(padId, {readOnlyId: route.get('readonly')})
-  if (route.get('view') === 'timeslider') {
-    const revision = route.get('rev')
-    await openTimeslider(revision !== null && /^\d+$/.test(revision) ? Number(revision) : null)
-  }
+  if (route.get('view') === 'timeslider') await openTimeslider(sharedRevision(route))
 }
 
 createForm.addEventListener('submit', async (event) => {
@@ -1653,7 +1670,11 @@ for (const input of [historyFont, historyShowLineNumbers, historyFollow, history
 }
 
 function showTimesliderSettings(visible) {
-  if (visible) setHidden(exportPanel, true)
+  if (visible) {
+    setHidden(exportPanel, true)
+    setHidden(settingsPanel, true)
+    setHidden(sharePanel, true)
+  }
   setHidden(timesliderSettings, !visible)
   $('#timeslider-open-settings').setAttribute('aria-expanded', String(visible))
 }
@@ -1669,10 +1690,12 @@ historySettingsTrigger.addEventListener('click', () => {
 })
 $('#timeslider-close-settings').addEventListener('click', dismissTimesliderSettings)
 
-function timesliderUrl(revision) {
-  const query = new URLSearchParams({pad: state.padId, view: 'timeslider', rev: String(revision)})
-  if (state.readOnlyId) query.set('readonly', state.readOnlyId)
-  return `/#${query}`
+function timesliderUrl(revision, readOnlyId = state.readOnlyId) {
+  const query = new URLSearchParams()
+  if (!readOnlyId) query.set('pad', state.padId)
+  query.set('view', 'timeslider')
+  query.set('rev', String(revision))
+  return `${readOnlyId ? readOnlyPadPath(readOnlyId) : '/'}#${query}`
 }
 
 async function openTimeslider(revision = null, {pushHistory = true} = {}) {
@@ -1687,6 +1710,7 @@ async function openTimeslider(revision = null, {pushHistory = true} = {}) {
   setHidden(chatToggle, true)
   setHidden(chatPanel, true)
   setHidden(historyPanel, false)
+  $('#timeslider-pad-settings').disabled = !!state.readOnlyId
   setHidden(exportPanel, true)
   setHidden(settingsPanel, true)
   setHidden(sharePanel, true)
@@ -1775,6 +1799,8 @@ function returnToLivePad({updateUrl = true} = {}) {
   state.historyRequest++
   showTimesliderSettings(false)
   setHidden(exportPanel, true)
+  setHidden(settingsPanel, true)
+  setHidden(sharePanel, true)
   setHidden(historyPanel, true)
   setHidden($('#pad-toolbar'), false)
   setHidden($('#pad-live-view'), false)
@@ -1790,7 +1816,7 @@ function returnToLivePad({updateUrl = true} = {}) {
   updateRevisionSlider(state.revisionCount)
   setWindowTitle(`${state.padId} · Etherpad`)
   if (updateUrl) {
-    const url = state.readOnlyId ? `/read-only/${encodeURIComponent(state.readOnlyId)}` : `/#pad=${encodeURIComponent(state.padId)}`
+    const url = state.readOnlyId ? readOnlyPadPath(state.readOnlyId) : `/#pad=${encodeURIComponent(state.padId)}`
     history.replaceState({etherpadPadId: state.padId, etherpadView: 'live'}, '', url)
   }
 }
@@ -1834,6 +1860,7 @@ async function loadRevision(revision) {
     if (!historyPanel.hidden && new URLSearchParams(location.hash.slice(1)).get('view') === 'timeslider') {
       history.replaceState({etherpadPadId: state.padId, etherpadView: 'timeslider'}, '', timesliderUrl(revision))
     }
+    if (!sharePanel.hidden) renderShareLinks()
     return true
   } catch (error) {
     if (requestId !== state.historyRequest) return false
@@ -1845,16 +1872,12 @@ async function loadRevision(revision) {
 function restorePadViewFromUrl() {
   if (!state.padId) return
   const route = new URLSearchParams(location.hash.slice(1))
-  if (route.get('pad') !== state.padId) {
-    if (state.readOnlyId && location.pathname === `/read-only/${encodeURIComponent(state.readOnlyId)}` && !historyPanel.hidden) {
-      returnToLivePad({updateUrl: false})
-    }
-    return
-  }
+  const currentPad = state.readOnlyId ? location.pathname === readOnlyPadPath(state.readOnlyId) : route.get('pad') === state.padId
+  if (!currentPad) return
   if (route.get('view') === 'timeslider') {
-    const revision = Number(route.get('rev'))
+    const revision = sharedRevision(route)
     if (historyPanel.hidden) void openTimeslider(revision, {pushHistory: false}).catch(showPadError)
-    else if (Number.isSafeInteger(revision)) {
+    else if (revision != null) {
       revisionSlider.value = String(Math.min(revision, Number(revisionSlider.max)))
       void loadRevision(Number(revisionSlider.value))
     }
@@ -1875,6 +1898,8 @@ const exportFormats = {
 
 async function showExport(format, revision = null) {
   showTimesliderSettings(false)
+  setHidden(settingsPanel, true)
+  setHidden(sharePanel, true)
   if (revision == null) await finishSaving()
   const query = new URLSearchParams()
   if (revision != null) query.set('revision', String(revision))
@@ -2050,25 +2075,26 @@ importFileButton.addEventListener('click', async () => {
 
 const padPanels = [
   ['open-import-export', exportPanel, 'close-export'],
-  ['open-settings', settingsPanel, 'close-settings'],
-  ['open-share', sharePanel, 'close-share'],
+  ['open-settings', settingsPanel, 'close-settings', 'timeslider-pad-settings'],
+  ['open-share', sharePanel, 'close-share', 'timeslider-open-share'],
   ['open-users', usersPanel, 'close-users'],
 ]
-function dismissPadPanel(panel, buttonId) {
+function dismissPadPanel(panel, buttonId, historyButtonId) {
   if (panel === usersPanel) state.usersOpen = false
-  let trigger = $(`#${buttonId}`)
+  let trigger = $(`#${!historyPanel.hidden && historyButtonId ? historyButtonId : buttonId}`)
   if (panel === exportPanel) {
     if (!historyPanel.hidden) trigger = $(`#timeslider-export-${state.export?.format || 'html'}`)
     state.export = null
   }
   dismissPanel(panel, trigger)
 }
-for (const [buttonId, panel, closeId] of padPanels) {
-  $(`#${buttonId}`).addEventListener('click', async () => {
+for (const [buttonId, panel, closeId, historyButtonId] of padPanels) {
+  const togglePanel = async () => {
     if (panel.classList.contains('panel-closing') === false && !panel.hidden) {
-      dismissPadPanel(panel, buttonId)
+      dismissPadPanel(panel, buttonId, historyButtonId)
       return
     }
+    showTimesliderSettings(false)
     for (const candidate of [exportPanel, settingsPanel, sharePanel, usersPanel]) setHidden(candidate, candidate !== panel)
     if (panel === exportPanel) {
       uiLanguage.text(exportTitle, '导入/导出')
@@ -2085,8 +2111,10 @@ for (const [buttonId, panel, closeId] of padPanels) {
       state.usersOpen = true
       try { await refreshParticipants() } catch (error) { showAppError(error) }
     }
-  })
-  $(`#${closeId}`).addEventListener('click', () => dismissPadPanel(panel, buttonId))
+  }
+  $(`#${buttonId}`).addEventListener('click', togglePanel)
+  if (historyButtonId) $(`#${historyButtonId}`).addEventListener('click', togglePanel)
+  $(`#${closeId}`).addEventListener('click', () => dismissPadPanel(panel, buttonId, historyButtonId))
 }
 
 function openChat() {
@@ -2107,12 +2135,10 @@ function dismissChat() {
   updateChatToggle()
 }
 $('#close-chat').addEventListener('click', dismissChat)
-chatLoadOlder.addEventListener('click', async () => {
+chatLoadOlder.addEventListener('click', () => {
   if (!state.chatBefore || chatLoadOlder.disabled) return
-  const controller = state.updatesController
   chatError.textContent = ''
-  await loadChatHistory(controller, {before: state.chatBefore, limit: 20})
-  if (controller === state.updatesController && chatLoadOlder.hidden) chatList.focus({preventScroll: true})
+  void loadChatHistory(state.updatesController, {before: state.chatBefore, limit: 20})
 })
 
 document.addEventListener('keydown', (event) => {
@@ -2124,23 +2150,33 @@ document.addEventListener('keydown', (event) => {
   const active = (panel) => !panel.hidden && !panel.classList.contains('panel-closing')
   const padPanel = padPanels.find(([, panel]) => active(panel) && (panel !== usersPanel || !state.chatAndUsersPinned))
   if (active(timesliderSettings)) dismissTimesliderSettings()
-  else if (padPanel) dismissPadPanel(padPanel[1], padPanel[0])
+  else if (padPanel) dismissPadPanel(padPanel[1], padPanel[0], padPanel[3])
   else if (state.chatOpen && !state.chatAndUsersPinned && active(chatPanel)) dismissChat()
   else return
   event.preventDefault()
 })
 
 async function loadShare() {
+  const controller = state.updatesController
   const {readOnlyId} = await request(padUrl('/share'))
-  const readOnlyCheckbox = $('#share-readonly')
-  readOnlyCheckbox.disabled = !!state.readOnlyId
-  if (state.readOnlyId) readOnlyCheckbox.checked = true
-  updateCheckboxClass(readOnlyCheckbox)
-  const editable = `${location.origin}/#pad=${encodeURIComponent(state.padId)}`
-  const readonly = `${location.origin}/read-only/${encodeURIComponent(readOnlyId)}`
-  const url = readOnlyCheckbox.checked ? readonly : editable
-  $('#share-link').value = url
-  $('#share-embed').value = `<iframe name="embed_readwrite" src="${url}" width="100%" height="400" frameborder="0"></iframe>`
+  if (controller !== state.updatesController) return
+  state.shareReadOnlyId = readOnlyId
+  shareReadOnly.disabled = !!state.readOnlyId
+  if (state.readOnlyId) shareReadOnly.checked = true
+  updateCheckboxClass(shareReadOnly)
+  renderShareLinks()
+}
+
+function renderShareLinks() {
+  if (!state.shareReadOnlyId) return
+  const readOnlyId = shareReadOnly.checked ? state.shareReadOnlyId : null
+  const revision = historyPanel.hidden ? null : state.historyRevision
+  let path = readOnlyId ? readOnlyPadPath(readOnlyId) : `/#pad=${encodeURIComponent(state.padId)}`
+  if (revision != null) path = timesliderUrl(revision, readOnlyId)
+  const url = `${location.origin}${path}`
+  const name = readOnlyId ? 'embed_readonly' : 'embed_readwrite'
+  shareLink.value = url
+  shareEmbed.value = `<iframe name="${name}" src="${url.replaceAll('&', '&amp;')}" width="100%" height="400" frameborder="0"></iframe>`
 }
 
 async function copyValue(selector) {
@@ -2155,7 +2191,7 @@ async function copyValue(selector) {
   }
 }
 
-$('#share-readonly').addEventListener('change', () => { void loadShare().catch(showAppError) })
+shareReadOnly.addEventListener('change', renderShareLinks)
 $('#copy-share-link').addEventListener('click', () => { void copyValue('#share-link') })
 $('#copy-share-embed').addEventListener('click', () => { void copyValue('#share-embed') })
 
@@ -2335,8 +2371,7 @@ if (initialPad) {
   openPad(initialPad, {readOnlyId: initialReadOnlyId})
     .then(() => {
       if (initialPath.get('view') === 'timeslider') {
-        const revision = Number(initialPath.get('rev'))
-        void openTimeslider(Number.isSafeInteger(revision) ? revision : null, {pushHistory: false}).catch(showPadError)
+        void openTimeslider(sharedRevision(initialPath), {pushHistory: false}).catch(showPadError)
       }
     })
     .catch(showPadError)

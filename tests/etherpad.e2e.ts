@@ -582,7 +582,7 @@ test('creates, formats, replays and exports a pad', {timeout: 180000}, async ({a
   await expect(window.getByRole('button', {name: '导出 HTML'})).toBeVisible()
   await window.getByRole('button', {name: '打开历史版本'}).click()
   await expect(window.locator('#revision-preview')).toContainText(remoteExcerpt)
-  assert.ok(await editor.evaluate(() => new URLSearchParams(location.hash.slice(1)).has('readonly')))
+  assert.ok(await editor.evaluate(() => location.pathname.startsWith('/read-only/') && new URLSearchParams(location.hash.slice(1)).get('view') === 'timeslider'))
   await window.getByRole('button', {name: '返回实时 Pad'}).click()
   await expect(editor).toHaveAttribute('contenteditable', 'false')
   assert.ok(await editor.evaluate(() => location.pathname.startsWith('/read-only/')))
@@ -708,10 +708,22 @@ test('keeps chat history, unread counts and the reader’s scroll position', asy
   await sendFromPeer('New while reading older messages')
   await expect(messages.locator('li').last()).toContainText('New while reading older messages')
   assert.equal(await messages.evaluate((list) => list.scrollTop), 0)
+  await messages.evaluate((list) => {
+    const focus = list.focus.bind(list)
+    list.focus = () => {
+      focus()
+      list.scrollTop = 0
+    }
+  })
+  const historyAnchor = messages.locator('li').filter({hasText: 'Historical message 6.'})
+  const offsetFromList = () => historyAnchor.evaluate((item) => {
+    return item.getBoundingClientRect().top - item.parentElement!.getBoundingClientRect().top
+  })
+  const anchorBefore = await offsetFromList()
   await window.getByRole('button', {name: '加载更早消息'}).click()
   await expect(messages.locator('li').first()).toContainText('Historical message 1.')
   await expect(messages.locator('li')).toHaveCount(107)
-  assert.ok(await messages.evaluate((list) => list.scrollTop) > 0)
+  await expect.poll(async () => Math.abs(await offsetFromList() - anchorBefore)).toBeLessThan(3)
   await expect(window.locator('#chat-load-older')).toBeHidden()
 
   await window.locator('body').evaluate(() => {
@@ -733,6 +745,54 @@ test('keeps chat history, unread counts and the reader’s scroll position', asy
   await expect(window.locator('#chat-panel')).toBeHidden()
   await expect(messages.locator('li').last()).toContainText('Sent here')
   await expect(window.locator('#chat-count')).toHaveText('0')
+})
+
+test('opens Pad settings and shares the selected Timeslider revision', async ({app}) => {
+  const window = app!
+  const editor = window.locator('#editor')
+  const preview = window.locator('#revision-preview')
+  const slider = window.locator('#revision-slider')
+  await expect(window.getByRole('button', {name: '新建 Pad'})).toBeEnabled({timeout: 90000})
+  await window.getByLabel('Pad 名称').fill('history-share-qa')
+  await window.getByRole('button', {name: '新建 Pad'}).click()
+  await window.getByRole('button', {name: '我已保存'}).click()
+  await editor.fill('First shared revision')
+  await expect(window.locator('#sync-status')).toHaveAttribute('data-state', 'ready')
+  await editor.fill('Live content after the shared revision')
+  await expect(window.locator('#sync-status')).toHaveAttribute('data-state', 'ready')
+  await window.getByRole('button', {name: '打开历史版本'}).click()
+  await expect(preview).toContainText('Live content after the shared revision')
+  await window.getByRole('button', {name: '上一个修订'}).click()
+  await expect(preview).toHaveText('First shared revision')
+  const revision = await slider.evaluate((input) => (input as HTMLInputElement).value)
+
+  const settings = window.getByRole('button', {name: '设置', exact: true})
+  await settings.click()
+  await expect(window.getByRole('heading', {name: '用户设置'})).toBeVisible()
+  await expect(window.getByRole('heading', {name: 'Pad 设置'})).toBeVisible()
+  await window.getByRole('button', {name: '关闭设置'}).click()
+  await expect(settings).toBeFocused()
+
+  const share = window.getByRole('button', {name: '分享', exact: true})
+  await share.click()
+  await window.locator('#share-readonly').uncheck()
+  await expect(window.locator('#share-link')).toHaveValue(new RegExp(`view=timeslider&rev=${revision}$`))
+  const editableLink = await window.locator('#share-link').evaluate((input) => (input as HTMLInputElement).value)
+  await window.locator('#share-readonly').check()
+  await expect(window.locator('#share-link')).toHaveValue(new RegExp(`/read-only/[^#]+#view=timeslider&rev=${revision}$`))
+  const readonlyLink = await window.locator('#share-link').evaluate((input) => (input as HTMLInputElement).value)
+  await expect(window.locator('#share-embed')).toHaveValue(new RegExp(`rev=${revision}"`))
+  await window.getByRole('button', {name: '关闭分享'}).click()
+  await expect(share).toBeFocused()
+
+  for (const [link, mode] of [[readonlyLink, 'false'], [editableLink, 'true']]) {
+    await window.getByRole('button', {name: '返回实时 Pad'}).click()
+    await window.getByRole('button', {name: '返回首页'}).click()
+    await window.getByLabel('Pad 名称').fill(link)
+    await window.getByRole('button', {name: '打开分享链接'}).click()
+    await expect(preview).toHaveText('First shared revision')
+    await expect(editor).toHaveAttribute('contenteditable', mode)
+  }
 })
 
 test('embeds selectable Chinese text in PDF exports', async ({app}) => {
