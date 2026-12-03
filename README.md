@@ -63,6 +63,8 @@ acdev test tests/etherpad.e2e.ts --bail --timeout 180000
 
 ## 新功能
 
+在文档正文中，`Ctrl/Cmd+Shift+D` 复制整行，`Ctrl/Cmd+Shift+K` 删除整行，`Ctrl/Cmd+5` 切换删除线。用 `Ctrl/Cmd+Shift+L` 切换无序列表，`Ctrl/Cmd+Shift+N` 切换有序列表，`Tab` 和 `Shift+Tab` 调整缩进。`Ctrl/Cmd+S` 保存当前修订并留在编辑页。
+
 - 「在另一窗口打开」使用 Dopame 的应用窗口 API。点击后系统打开新窗口并定位到当前 Pad。
 - HTML 和 TXT 提供预览和系统保存对话框。预览后可以选择文件名与保存位置。
 - 导入/导出面板也支持 Etherpad 的 `.etherpad` 归档。导入归档时输入尚未使用的 Pad 名称，正文、修订历史、已保存修订和聊天会复制到新 Pad。Timeslider 可导出截至当前所选修订的归档。
