@@ -12,7 +12,9 @@
 
 `adapter/dopame-routes.cjs` 在 Etherpad Express 服务中注册同源路由，通过 Etherpad 内部 API 新建和读写 Pad、读取和恢复修订、读取和追加聊天消息，以及导出 HTML 和纯文本。修订号传入历史 HTML 导出前会转换成数字，避免 Etherpad 将字符串修订号当作范围边界。HTML 导入器会为原版编辑器追加空段落，适配层保存普通编辑时会去掉这段导入填充，保留用户实际输入的空行。`adapter/changeset.cjs` 把界面提交的 HTML 转成 Etherpad changeset。同一 Pad 有基于旧修订提交的并发编辑时，适配层会依次合并中间 changeset，再追加修订。服务按 Pad 排队处理写入。
 
-窗口通过 `/updates` 等待修订或聊天变化。保存或发送消息后，Etherpad worker 唤醒等待中的窗口请求；没有变化时，请求最多等待 15 秒再重连。编辑器在输入停顿 180 毫秒后提交内容。保存请求失败后，前端读取最新修订基线，再重试本地内容，避免已写入但响应丢失时重复追加正文。服务用 Etherpad changeset 合并并发写入，正文修订和聊天记录保存在 RustyDB。
+窗口通过 `/updates` 等待修订或聊天变化。保存或发送消息后，Etherpad worker 唤醒等待中的窗口请求。没有变化时，请求最多等待 15 秒再重连。编辑器在输入停顿 180 毫秒后提交内容。服务用 Etherpad changeset 合并并发写入，正文修订和聊天记录保存在 RustyDB。
+
+打开 Pad 时，界面按 `chatHead` 分开加载历史消息和订阅新消息。`GET /dopame/api/pads/:padId/chat?before=…&limit=…` 初次读取最近 100 条，之后向前按 20 条一页翻阅。游标沿用 Etherpad 的消息索引，跳过缺失的旧记录。发消息时，Etherpad 的 `ChatMessage.customMetadata` 记录发送窗口，会话身份相同的两个窗口也能分别显示未读。向聊天顶部插入旧记录时，界面按列表高度变化维持阅读位置。收到新消息时，只在列表接近底部的情况下跟随到底部。
 
 ## 后端与多个窗口
 
@@ -54,4 +56,6 @@ GitHub Actions 使用 Ubuntu 24.04、Node.js 24、Bun 1.4.5 和 acdev 0.1.3。CI
 
 同日在另一个全新 Dopame OS x86-64 开发 VM 中安装了提交 `56a1db9` 的 CI 包。用一个没有 Etherpad 数据的新账户，从应用菜单启动。实测通过键盘换行并分别加粗两行，两行转换为独立列表项，两个窗口双向编辑与跨窗聊天，历史滑块回退和 8 个修订的顺序播放，以及通过系统对话框保存并检查 HTML 与 TXT。环境只安装了比赛应用及桌面测试工具，Etherpad 首次启动自动解包并使用系统自带依赖。[对应 CI 包](https://github.com/0x00-Migration/app-etherpad-EricEvans-e/actions/runs/46965796876)
 
-GitHub Actions 运行 [46774738797](https://github.com/0x00-Migration/app-etherpad-EricEvans-e/actions/runs/46774738797) 通过并验证了提交 `07b5ec3` 的比赛安装包。该运行使用的代码早于本次更新通知改动。工作流上传的安装包保留 30 天。
+2026-12-03 将聊天改动随 Linux 构建安装到本地 Dopame 开发 VM。两个窗口相互输入和收发消息，折叠时收到的消息计为未读。重开同一 Pad 后从 105 条历史消息中加载末尾 100 条，向上翻阅时另一窗口发送新消息，当前滚动位置保持在原处。加载旧消息后，标题栏的收起按钮仍可点击。此次还实测了键盘输入、加粗和列表、从第 0 到第 9 个修订的顺序播放，以及经系统保存对话框导出并检查 HTML 和 TXT 文件。聊天回归测试同时在 Linux 与 Windows 的 acdev 0.1.3 上通过。
+
+GitHub Actions 上传的安装包保留 30 天。[构建记录](https://github.com/0x00-Migration/app-etherpad-EricEvans-e/actions)

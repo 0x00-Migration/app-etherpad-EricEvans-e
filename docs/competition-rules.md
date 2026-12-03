@@ -16,6 +16,9 @@
 ### Dopame 开发文档
 
 - [Dopame Developer Docs](https://docs.dopame.ai/zh/)。开发工具与运行时文档入口。
+- [First app](https://docs.dopame.ai/start/first-app.md)。从创建应用、添加能力到检查和构建的入门教程。
+- [Windows](https://docs.dopame.ai/guide/window.md)。窗口独立状态、窗口事件和窗口相关能力。
+- [Local install](https://docs.dopame.ai/guide/install.md)。安装、启动和卸载本地应用包。
 - [Backend](https://docs.dopame.ai/guide/backend.md)。后端入口、同源请求、Unix socket、Bun/Node 运行时、进程生命周期与打包。
 - [项目配置](https://docs.dopame.ai/reference/config.md)。配置字段及 backend/public 的范围。
 - [Files and folders](https://docs.dopame.ai/guide/files.md)。应用私有数据、文件选择器和数据持久化。
