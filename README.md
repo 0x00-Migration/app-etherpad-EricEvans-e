@@ -19,6 +19,7 @@ Etherpad 的 Dopame 桌面应用。同一台 Dopame OS 设备上的多个窗口�
 - [`0007`](patches/0007-html-attributed-text.patch) 复用 Etherpad 的 HTML 解析器生成含格式的变更。保存时利用 Etherpad 的 changeset 将相同基础版本上的编辑合并到当前版本。
 - [`0008`](patches/0008-editor-empty-list-items.patch) 让编辑器和历史预览能显示 Etherpad 已保存的空列表项。文件导出继续使用原版格式。
 - [`0009`](patches/0009-embed-chinese-pdf-fonts.patch) 为原生 PDF 嵌入随包的 Noto Sans SC，保留中文的字形、加粗和可选择文本。
+- [`0010`](patches/0010-record-dopame-save-checkpoints.patch) 在修订中记录保存请求和操作序号，支持断线重试，以及分开撤销同一次自动保存中的操作。
 
 ## 服务
 
