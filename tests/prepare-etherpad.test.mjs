@@ -22,6 +22,9 @@ test('builds a relocatable Etherpad archive for this platform', async () => {
   assert.deepEqual(upstreamSources.filter((file) => !entries.has(file)), [], 'Etherpad source files missing from archive')
   assert.ok(entries.has('node_modules/ueberdb2/package.json'))
   assert.ok(entries.has('LICENSE'))
+  for (const file of ['NotoSansSC-Regular.otf', 'NotoSansSC-Bold.otf', 'LICENSE']) {
+    assert.ok(entries.has(`src/node/utils/pdf-fonts/${file}`), `Missing bundled PDF font asset: ${file}`)
+  }
   if (process.platform === 'linux' && process.arch === 'x64') {
     assert.ok(entries.has('node_modules/@esbuild/linux-x64/bin/esbuild'))
   }

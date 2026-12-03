@@ -15,6 +15,8 @@ const archiveFormat = 2
 const revision = '6fd6a8715c1a196087fb21859135e67a0e9125ec'
 const marker = '.dopame-etherpad-runtime.json'
 const generatedBy = 'scripts/prepare-etherpad.mjs'
+const pdfFonts = ['NotoSansSC-Regular.otf', 'NotoSansSC-Bold.otf', 'LICENSE']
+  .map((name) => path.join('assets', 'pdf-fonts', name))
 const upstreamRequire = createRequire(path.join(upstream, 'src', 'package.json'))
 
 function git(args, cwd = projectRoot) {
@@ -90,7 +92,7 @@ async function prepare() {
   if ((await fs.lstat(publicRoot)).isSymbolicLink()) throw new Error('The public directory must be inside the project')
   const patches = (await fs.readdir(path.join(projectRoot, 'patches'))).filter((name) => name.endsWith('.patch')).sort()
   const fingerprint = createHash('sha256').update(JSON.stringify([archiveFormat, revision, process.platform, process.arch]))
-  for (const name of [...patches.map((name) => `patches/${name}`), 'LICENSE']) {
+  for (const name of [...patches.map((name) => `patches/${name}`), 'LICENSE', ...pdfFonts]) {
     fingerprint.update(name).update(await fs.readFile(path.join(projectRoot, name)))
   }
   const inputDigest = fingerprint.digest('hex')
@@ -162,6 +164,11 @@ async function buildArchive(patches, inputDigest) {
     await fs.rename(deployed, src)
     await fs.rename(path.join(src, 'node_modules'), path.join(tree, 'node_modules'))
     await fs.copyFile(path.join(projectRoot, 'LICENSE'), path.join(tree, 'LICENSE'))
+    const fontDirectory = path.join(src, 'node', 'utils', 'pdf-fonts')
+    await fs.mkdir(fontDirectory, {recursive: true})
+    for (const file of pdfFonts) {
+      await fs.copyFile(path.join(projectRoot, file), path.join(fontDirectory, path.basename(file)))
+    }
     for (const name of patches) {
       // The staging tree lives outside the repository, so apply operates directly on its files.
       git(['-c', 'core.autocrlf=false', 'apply', path.join(projectRoot, 'patches', name)], tree)

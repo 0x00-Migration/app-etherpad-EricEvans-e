@@ -1,0 +1,93 @@
+--- a/src/node/utils/ExportPdfNative.ts
++++ b/src/node/utils/ExportPdfNative.ts
+@@ -175,4 +175,12 @@
+
+ export type PdfFontConfig = Record<string, string | PdfFontFiles>;
++
++const bundledChineseRegular = path.join(__dirname, 'pdf-fonts', 'NotoSansSC-Regular.otf');
++const bundledChineseBold = path.join(__dirname, 'pdf-fonts', 'NotoSansSC-Bold.otf');
++const bundledChineseFonts: PdfFontFiles = {
++  regular: bundledChineseRegular,
++  bold: bundledChineseBold,
++};
++const chineseText = /[\p{Script=Han}\u3000-\u303f\uff00-\uffef]/u;
+
+ // Normalise the operator-supplied `exportPdfFonts` map once: keys go through
+@@ -348,6 +356,7 @@
+       family: string | undefined,
+       variant: FontVariant,
++      useBundledChinese: boolean,
+     ): {name: string, fallback: string} => {
+-      const key = family || 'helvetica';
++      const key = useBundledChinese ? 'dopame-noto-sans-sc' : (family || 'helvetica');
+       const builtinKey = builtinFor(key);
+       if (builtinKey) {
+@@ -355,5 +364,5 @@
+         return {name, fallback: name};
+       }
+-      const files = configuredFonts.get(key);
++      const files = useBundledChinese ? bundledChineseFonts : configuredFonts.get(key);
+       const fallbackKey = files && files.fallback ? files.fallback : 'helvetica';
+       const fallback = BUILTIN_FONTS[fallbackKey][variant];
+@@ -380,5 +389,5 @@
+     };
+
+-    const applyFont = () => {
++    const applyFont = (text = '') => {
+       const s = top();
+       const variant: FontVariant =
+@@ -387,5 +396,9 @@
+         s.italic ? 'italic' :
+         'regular';
+-      const {name, fallback} = pdfFontFor(s.fontFamily, variant);
++      // The standard PDF font families use WinAnsi and cannot encode Chinese.
++      const useBundledChinese = (!s.fontFamily || builtinFor(s.fontFamily) != null) && chineseText.test(text);
++      const fontVariant = useBundledChinese ? (s.bold ? 'bold' : 'regular') : variant;
++      const {name, fallback} = pdfFontFor(s.fontFamily, fontVariant, useBundledChinese);
++      let embeddedChinese = useBundledChinese && name !== fallback;
+       try {
+         doc.font(name);
+@@ -396,6 +409,8 @@
+         failed.add(name);
+         doc.font(fallback);
++        embeddedChinese = false;
+       }
+       doc.fontSize(s.fontSize || 11);
++      return embeddedChinese;
+     };
+
+@@ -404,4 +419,5 @@
+     // align option of the first call in a continued run for the whole line).
+     let runStartedAligned = false;
++    let hasInlineText = false;
+
+     const writeText = (raw: string) => {
+@@ -412,6 +428,7 @@
+       }
+       const s = top();
+-      applyFont();
++      const embeddedChinese = applyFont(raw);
+       const opts: any = {continued: true};
++      if (embeddedChinese && s.italic) opts.oblique = true;
+       if (s.underline) opts.underline = true;
+       if (s.strike) opts.strike = true;
+@@ -422,4 +439,5 @@
+       }
+       doc.text(raw, opts);
++      hasInlineText = true;
+     };
+
+@@ -431,4 +449,5 @@
+       doc.text('', {continued: false});
+       runStartedAligned = false;
++      hasInlineText = false;
+     };
+     const breakLine = () => {
+@@ -543,5 +562,6 @@
+         // pretty-printed source HTML show up as runs of " " in the PDF.
+         const collapsed = text.replace(/[\s ]+/g, ' ');
+-        if (collapsed === ' ') return;  // pure-whitespace runs are dropped
++        // Retain inline separators between formatting elements, while skipping indented HTML.
++        if (collapsed === ' ' && (!hasInlineText || pendingNewline || /[\r\n]/.test(text))) return;
+         writeText(collapsed);
+       },

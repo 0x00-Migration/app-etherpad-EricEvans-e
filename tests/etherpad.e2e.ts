@@ -657,3 +657,33 @@ test('creates, formats, replays and exports a pad', {timeout: 180000}, async ({a
   await expect(editor.locator('ul > li strong')).toContainText('First revision retry')
   await expect(window.locator('#export-status')).toContainText(`${padId}.docx`)
 })
+
+test('embeds selectable Chinese text in PDF exports', async ({app}) => {
+  const window = app!
+  await expect(window.getByRole('button', {name: '新建 Pad'})).toBeEnabled({timeout: 90000})
+  const fonts = await window.locator('body').evaluate(async () => {
+    const name = 'pdf-chinese-font-test'
+    const identity = {mapper: 'pdf-chinese-font-author', name: 'PDF test'}
+    const post = {method: 'POST', headers: {'Content-Type': 'application/json'}}
+    const created = await fetch('/dopame/api/pads', {...post, body: JSON.stringify({padId: name, ...identity})})
+    if (!created.ok) throw new Error(`Could not create test Pad: ${created.status}`)
+    const {revisionCount} = await created.json()
+    const path = `/dopame/api/pads/${name}`
+    const updated = await fetch(path, {
+      ...post,
+      method: 'PUT',
+      body: JSON.stringify({baseRevision: revisionCount - 1, html: '<p>English only</p><p>中文，测试 <strong>加粗</strong></p>', ...identity}),
+    })
+    if (!updated.ok) throw new Error(`Could not write test Pad: ${updated.status}`)
+    const response = await fetch(`${path}/export/pdf`)
+    if (!response.ok) throw new Error(`Could not export the test PDF: ${response.status}`)
+    const contents = new TextDecoder('latin1').decode(await response.arrayBuffer())
+    return {
+      latin: /\/BaseFont \/Helvetica\b/.test(contents),
+      regular: /\/BaseFont \/[A-Z]+\+NotoSansSC-Regular\b/.test(contents),
+      bold: /\/BaseFont \/[A-Z]+\+NotoSansSC-Bold\b/.test(contents),
+      unicodeMaps: [...contents.matchAll(/\/ToUnicode \d+ 0 R/g)].length,
+    }
+  })
+  assert.deepEqual(fonts, {latin: true, regular: true, bold: true, unicodeMaps: 2})
+})
