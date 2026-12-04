@@ -77,7 +77,9 @@ acdev 0.1.3 的 Backend 与 `acde.config.jsonc` 参考只列 `backend.entry`、`
 
 CI 的打包测试逐项核对上游 Git 跟踪的 `src/` 文件。Linux x86-64 构建还检查归档包含该平台的 esbuild 二进制。
 
-2026-12-04 本地及 workflow 配置均切到 acdev 1.2.3；本地通过 Linux 配置检查和打包、8 项 Node.js 测试及 11 项单窗口 E2E。GitHub Actions 的干净 runner 结果待 workflow 推送后确认。1122 临时测试镜像完成桌面复测；赛事方随后提供了新版稳定 ISO，尚待复测。[架构和验证记录](architecture.md#自动化和实机验证)
+2026-12-04 本地与 GitHub Actions 均使用 acdev 1.2.3 通过 Linux 配置检查、打包、8 项 Node.js 测试及 11 项单窗口 E2E。[CI 运行](https://github.com/0x00-Migration/app-etherpad-EricEvans-e/actions/runs/47297219711)
+
+20261203 稳定镜像上，新建和格式编辑、历史回放、HTML 与纯文本导出均通过。镜像为各窗口的后端提供独立的临时数据目录，阻塞双窗口实时编辑、跨窗口聊天和关闭后重开 Pad。1122 临时测试镜像的五项结果保留为历史记录。[架构和验证记录](architecture.md#20261203-稳定镜像)
 
 ## 本仓库复现与实现记录
 

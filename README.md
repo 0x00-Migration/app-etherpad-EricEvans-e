@@ -1,6 +1,6 @@
 # Etherpad for Dopame OS
 
-Etherpad 的 Dopame 桌面应用。同一台 Dopame OS 设备上的多个窗口可一起编辑文档、回看版本和聊天。
+Etherpad 的 Dopame 桌面应用，支持文档编辑、版本回放、导出和聊天。
 
 ## 原项目
 
@@ -15,7 +15,7 @@ Etherpad 的 Dopame 桌面应用。同一台 Dopame OS 设备上的多个窗口�
 - [`0003`](patches/0003-load-server-as-module.patch) 让适配层以模块方式加载上游服务器。
 - [`0004`](patches/0004-dopame-editor-api.patch) 挂接本地 Pad、历史、导出和聊天接口。
 - [`0005`](patches/0005-skip-pnpm-probe.patch) 在应用后端跳过上游启动时的 pnpm 版本探测。pnpm 只用于准备构建依赖。
-- [`0006`](patches/0006-shared-service-socket.patch) 让 Dopame OS 上的各窗口连接同一 Etherpad 服务。独立预览由本地后端入口先提供页面，首次启动时显示准备状态。
+- [`0006`](patches/0006-shared-service-socket.patch) 让访问同一应用数据目录的窗口连接同一 Etherpad 服务。独立预览由本地后端入口先提供页面，首次启动时显示准备状态。
 - [`0007`](patches/0007-html-attributed-text.patch) 复用 Etherpad 的 HTML 解析器，保留编辑时输入的空格和格式。并发编辑通过 Etherpad changeset 合并。
 - [`0008`](patches/0008-editor-empty-list-items.patch) 让编辑器和历史预览保留已保存的空列表项及原始空格。文件导出继续使用原版格式。
 - [`0009`](patches/0009-embed-chinese-pdf-fonts.patch) 为原生 PDF 嵌入随包的 Noto Sans SC，保留中文的字形、加粗和可选择文本。
@@ -32,7 +32,7 @@ Etherpad 的 Dopame 桌面应用。同一台 Dopame OS 设备上的多个窗口�
 
 CI 构建环境使用 Git、Node.js 24、Corepack、Bun 1.4.5、`tar`、`zstd` 与 acdev 1.2.3。Windows 上可单窗口预览。首次启动时界面等待后端展开归档。
 
-赛事方 2026-12-04 公布的最新稳定 x86-64 安装镜像为 [dopameos-20261203T125313Z-x86_64.iso](https://dl.0x00.community/iso/dopameos-20261203T125313Z-x86_64.iso)。此前桌面实测使用 1122 镜像；新 ISO 尚待完整复测。
+2026-12-04 已用赛事方公布的稳定 x86-64 安装镜像复测。该镜像上的双窗口同步、跨窗口聊天和关闭后重开 Pad 暂未通过。[安装镜像](https://dl.0x00.community/iso/dopameos-20261203T125313Z-x86_64.iso)
 
 使用官方 acdev 1.2.3 安装脚本复现 CI 工具版本：
 
@@ -66,13 +66,15 @@ acdev test tests/etherpad.e2e.ts --bail --timeout 180000
 
 完整构建、自动化覆盖范围和比赛验收规则索引见[实现架构与验证记录](docs/architecture.md)及[Star Hunter 赛事与迁移文档索引](docs/competition-rules.md)。
 
-2026-12-04 使用 acdev 1.2.3 通过 Linux `check`、`build`、8 项 Node.js 测试和 11 项单窗口 E2E。在 1122 临时测试镜像上复测了格式编辑、双窗口同步和聊天、历史回放，以及返回实时 Pad 后通过系统对话框保存 HTML 和 TXT。[验证记录](docs/architecture.md#自动化和实机验证)
+2026-12-04 在 GitHub Actions 使用 acdev 1.2.3 通过 Linux `check`、`build`、8 项 Node.js 测试和 11 项单窗口 E2E。[CI 运行](https://github.com/0x00-Migration/app-etherpad-EricEvans-e/actions/runs/47297219711)
+
+稳定镜像实测通过新建及格式编辑、行尾空格、历史滑块拖动及变速回放，以及通过系统对话框保存 HTML 和 TXT。该镜像为每个窗口的后端提供独立的临时数据目录，影响 Pad 持久化和协作。双向编辑和跨窗口聊天在较早的 1122 临时测试镜像通过。[验证记录](docs/architecture.md#自动化和实机验证)
 
 ## 新功能
 
 在文档正文中，`Ctrl/Cmd+Shift+D` 复制整行，`Ctrl/Cmd+Shift+K` 删除整行，`Ctrl/Cmd+5` 切换删除线。用 `Ctrl/Cmd+Shift+L` 切换无序列表，`Ctrl/Cmd+Shift+N` 切换有序列表，`Tab` 和 `Shift+Tab` 调整缩进。`Ctrl/Cmd+S` 保存当前修订并留在编辑页。
 
-- 「在另一窗口打开」使用 Dopame 的应用窗口 API。点击后系统打开新窗口并定位到当前 Pad。
+- 「在另一窗口打开」通过 Dopame 的应用窗口 API 将当前 Pad 名称传给新窗口。
 - HTML 和 TXT 提供预览和系统保存对话框。预览后可以选择文件名与保存位置。
 - 导入/导出面板也支持 Etherpad 的 `.etherpad` 归档。导入归档时输入尚未使用的 Pad 名称，正文、修订历史、已保存修订和聊天会复制到新 Pad。Timeslider 可导出截至当前所选修订的归档。
 - 可以从实时 Pad 或 Timeslider 导出 PDF 和 DOCX。选择实时 Pad 的导入文件也可打开 DOCX。转换由随包的 Etherpad 完成，无需安装其他办公软件。
@@ -82,7 +84,7 @@ acdev test tests/etherpad.e2e.ts --bail --timeout 180000
 ## 总管
 
 - Pad 名称、文档编辑区、加粗与列表按钮、历史滑块、导出按钮、聊天输入框都有可访问名称或对应的原生语义角色。
-- 当前版本通过可访问的界面完成五项验收。`open-pad` 用于窗口间传递 Pad 名称，应用暂未声明总管调用功能。
+- 五项验收均可通过界面操作。`open-pad` 用于窗口间传递 Pad 名称，应用暂未声明总管调用功能。
 
 ## AI 工具
 

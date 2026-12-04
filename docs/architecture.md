@@ -20,7 +20,7 @@
 
 ## 后端与多个窗口
 
-`acde.config.jsonc` 允许同时打开多个应用窗口，每个窗口可能有自己的后端进程。在 Dopame OS 中，后端通过 `ACDE_APP_DATA/service/ep.sock` 共用 Etherpad worker。`backend/shared-server.js` 使用 `owner.lock` 上的 `flock`，确保同一时间只有一个 worker 打开 RustyDB。持有服务的窗口关闭后，仍打开的窗口可以接管并启动 worker。应用数据目录还保存数据库、设置、凭据、插件状态、缓存和解包后的 Etherpad 运行时。
+`acde.config.jsonc` 允许同时打开多个应用窗口，每个窗口可能有自己的后端进程。访问同一 `ACDE_APP_DATA` 目录的 Dopame 后端通过 `service/ep.sock` 共用 Etherpad worker。`backend/shared-server.js` 使用 `owner.lock` 上的 `flock`，确保同一时间只有一个 worker 打开 RustyDB。持有服务的窗口关闭后，仍打开的窗口可以接管并启动 worker。应用数据目录还保存数据库、设置、凭据、插件状态、缓存和解包后的 Etherpad 运行时。
 
 Windows 独立预览使用内嵌后端，可用于单窗口检查。完整的多窗口验收需要 Dopame OS 桌面。
 
@@ -52,7 +52,7 @@ PDF 遇到使用标准字体的中文片段时，嵌入随运行包分发的 Not
 
 GitHub Actions 使用 Ubuntu 24.04、Node.js 24、Bun 1.4.5 和 acdev 1.2.3。CI 从固定在该版本 release commit 的官方安装脚本安装 CLI 与运行时，安装 `zstd` 解包运行时，然后运行 8 项 Node.js 打包、数据和更新通知测试、`acdev check --platform linux`、`acdev build` 及 `tests/etherpad.e2e.ts`。
 
-acdev 1.2.3 发布包和官方 SHA-256 已核对。2026-12-03 至 2026-12-04 在 Linux x86-64 上以该版本通过 `acdev check --platform linux`、`acdev build`、8 项 Node.js 打包与数据测试及 11 项 E2E。CI 安装脚本固定到 acdev 仓库 release commit `a232e29`。WSL 无法连接官方下载站时，先在 Windows 从官方分发站下载 CLI、运行时和辅助归档，逐项核对 `SHA256SUMS`，再用同一固定安装脚本和 `ACDEV_DIST=file://…` 安装到隔离目录。新安装的 acdev 1.2.3 与运行时均正常，`doctor` 无错误。安装器脚本及产物验证通过，工作树中的 workflow 尚未推送，GitHub 干净 runner 结果待 CI 触发后确认。
+acdev 1.2.3 发布包和官方 SHA-256 已核对。2026-12-03 至 2026-12-04 在 Linux x86-64 上以该版本通过 `acdev check --platform linux`、`acdev build`、8 项 Node.js 打包与数据测试及 11 项 E2E。CI 安装脚本固定到 acdev 仓库 release commit `a232e29`。WSL 无法连接官方下载站时，可先在 Windows 下载 CLI、运行时和辅助归档，逐项核对 `SHA256SUMS`，再用同一安装脚本和 `ACDEV_DIST=file://…` 安装。GitHub Actions 在 `db55c94` 上使用 acdev 1.2.3 完成构建及全部 19 项测试。该提交让光标测试等到绘制位置与 DOM 选区一致再断言。[CI 运行](https://github.com/0x00-Migration/app-etherpad-EricEvans-e/actions/runs/47297219711)
 
 自动化界面测试覆盖生成首页的内联样式、新建 Pad、编辑器首字符与保存重试、可见插入光标、点击定位、拖动文字选区、加粗和列表格式、左右与上下方向键、行尾换行后继续输入、撤销重做、行号、聊天折叠、保存修订、历史预览作者着色、时间滑块拖动与播放、慢速修订请求下不跳过版本、返回实时 Pad、HTML 和纯文本导出、Settings、固定聊天偏好重开后恢复、聊天与参与者合并布局、只读 Share、五次远端修订通知、远端聊天通知、更新轮询瞬时失败后的连接状态恢复，以及同一基础修订上的并发编辑。远端修订和聊天都要求在 400 毫秒内显示，并检查两份并发编辑都保留。单窗口自动化不替代 Dopame 桌面的双窗口实机验收。
 
@@ -64,7 +64,16 @@ acdev 1.2.3 发布包和官方 SHA-256 已核对。2026-12-03 至 2026-12-04 在
 
 2026-12-04 将 Linux x86-64 安装包安装到 Dopame OS 2026-11-22 测试镜像的 `vm-clean-editor-qa` overlay，`/health` 返回 `status=pass`、`releaseId=3.3.22`。以真实鼠标点击第二行 `gamma d123` 末尾，分别按两次物理空格并在两次之间等待自动保存，再输入 `987`。TXT 接口返回 `gamma d123  987`，第三行的四格缩进及 `third line` 保持不变。这验证了本次空格回归场景。VM 的 acdev `--vm` 自动化入口无法在这个自动登录 `etherpadclean` 的镜像上建立 tester 会话，故其余 VM 操作使用已登录 Dopame 桌面完成。
 
-赛事方于 2026-12-04 提供更新的稳定 x86-64 安装镜像 [dopameos-20261203T125313Z-x86_64.iso](https://dl.0x00.community/iso/dopameos-20261203T125313Z-x86_64.iso)。当前双窗口功能及编辑交互实测基线仍为上述 1122 镜像；此更新 ISO 尚未下载和复测。
+### 20261203 稳定镜像
+
+2026-12-04 从赛事稳定 ISO 安装了新的 x86-64 VM。镜像 SHA-256 为 `7273e08ad61ba97a13ecc64207938811a5db72be73e026a2fe38c249ac119fdd`，与官方校验值一致。构建和 VM 管理使用 acdev 1.2.3，镜像自带 acdes 1.1.1。已核对安装包清单、后端、前端脚本和运行时归档的 SHA-256。[安装镜像](https://dl.0x00.community/iso/dopameos-20261203T125313Z-x86_64.iso)
+
+- 新建 Pad、输入、加粗和列表通过。用鼠标定位到第二行末尾，分别按两次物理空格并等待两次自动保存，再输入 `987`。光标仍在第二行，TXT 保留了两个空格、换行和第三行的四格缩进。另用真实键鼠验证拖选后局部加粗、上下键经过短行时保留原列、连续空行定位、在空行前和文末按 Enter 后继续输入，并核对了导出的正文。
+- 用鼠标把时间滑块从末端拖到开头并看到首个修订。另测键盘定位、顺序播放、暂停和续播、从每修订 1000 毫秒切换到 200 毫秒，以及重开历史页后保留速度。
+- 返回实时 Pad，通过系统保存对话框导出 HTML 和 TXT。读回文件确认正文完整，HTML 保留加粗和列表标记。
+- 同一 Pad 在原窗口可读，系统成功打开第二个窗口，但该窗口的 Pad 请求返回 HTTP 400，两个后端的 `/health` 都返回 200。两个进程的 `ACDE_APP_DATA` 字符串相同，目录、Unix socket 和 RustyDB 实际位于各自的 `tmpfs`，因此启动了各自的 Etherpad worker。关闭所有窗口后再次打开该 Pad 也返回 HTTP 400。该问题阻塞核心清单中的双窗口编辑和跨窗口聊天。[Dopame 后端数据目录约定](https://docs.dopame.ai/guide/backend.md)
+
+### 早期开发镜像
 
 2026-12-03 在本地 Dopame OS x86-64 开发 VM 安装 Linux 构建。测试使用新建的 `vm-release-qa-20261203`，实测加粗和列表、双窗口双向编辑、跨窗口聊天、鼠标拖动历史滑块、按顺序播放修订、历史链接重载，以及经系统对话框保存 HTML 和 TXT。关闭先启动的窗口后，另一个窗口接管共享 worker，`/health` 返回 200，正文和聊天记录仍可读取。该轮日志未再出现 Stylo panic。正式验收将由赛事方在干净环境中复建。
 
