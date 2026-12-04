@@ -20,7 +20,9 @@
 
 ## 后端与多个窗口
 
-`acde.config.jsonc` 允许同时打开多个应用窗口，每个窗口可能有自己的后端进程。访问同一 `ACDE_APP_DATA` 目录的 Dopame 后端通过 `service/ep.sock` 共用 Etherpad worker。`backend/shared-server.js` 使用 `owner.lock` 上的 `flock`，确保同一时间只有一个 worker 打开 RustyDB。持有服务的窗口关闭后，仍打开的窗口可以接管并启动 worker。应用数据目录还保存数据库、设置、凭据、插件状态、缓存和解包后的 Etherpad 运行时。
+`acde.config.jsonc` 允许同时打开多个应用窗口，每个窗口可能有自己的后端进程。Linux 后端启动时检查 `ACDE_APP_DATA`。如果它位于 `tmpfs`，就使用 `fs` 能力提供的持久私有目录 `$XDG_DATA_HOME/acde/files/etherpad/backend/`，并让网关及 worker 使用同一目录。已创建的私有数据目录会继续使用，便于日后镜像恢复默认挂载时仍能打开已有 Pad。较早镜像已持久化的 `ACDE_APP_DATA` 可以原地使用。
+
+同一数据目录下的后端通过 `service/ep.sock` 共用 Etherpad worker。`backend/shared-server.js` 使用 `owner.lock` 上的 `flock`，确保同一时间只有一个 worker 打开 RustyDB。持有服务的窗口关闭后，仍打开的窗口可以接管并启动 worker。应用数据目录还保存数据库、设置、凭据、插件状态、缓存和解包后的 Etherpad 运行时。
 
 Windows 独立预览使用内嵌后端，可用于单窗口检查。完整的多窗口验收需要 Dopame OS 桌面。
 
@@ -71,7 +73,8 @@ acdev 1.2.3 发布包和官方 SHA-256 已核对。2026-12-03 至 2026-12-04 在
 - 新建 Pad、输入、加粗和列表通过。用鼠标定位到第二行末尾，分别按两次物理空格并等待两次自动保存，再输入 `987`。光标仍在第二行，TXT 保留了两个空格、换行和第三行的四格缩进。另用真实键鼠验证拖选后局部加粗、上下键经过短行时保留原列、连续空行定位、在空行前和文末按 Enter 后继续输入，并核对了导出的正文。
 - 用鼠标把时间滑块从末端拖到开头并看到首个修订。另测键盘定位、顺序播放、暂停和续播、从每修订 1000 毫秒切换到 200 毫秒，以及重开历史页后保留速度。
 - 返回实时 Pad，通过系统保存对话框导出 HTML 和 TXT。读回文件确认正文完整，HTML 保留加粗和列表标记。
-- 同一 Pad 在原窗口可读，系统成功打开第二个窗口，但该窗口的 Pad 请求返回 HTTP 400，两个后端的 `/health` 都返回 200。两个进程的 `ACDE_APP_DATA` 字符串相同，目录、Unix socket 和 RustyDB 实际位于各自的 `tmpfs`，因此启动了各自的 Etherpad worker。关闭所有窗口后再次打开该 Pad 也返回 HTTP 400。该问题阻塞核心清单中的双窗口编辑和跨窗口聊天。[Dopame 后端数据目录约定](https://docs.dopame.ai/guide/backend.md)
+- 修复前，同一 Pad 在原窗口可读，但第二个窗口及关闭后重开的窗口返回 HTTP 400。两个后端的 `ACDE_APP_DATA` 字符串相同，实际分别位于各自的 `tmpfs`，因此各自启动 Etherpad worker。[Dopame 后端数据目录约定](https://docs.dopame.ai/guide/backend.md)
+- 修复后，在同一 ISO 上重装应用包。验证两个窗口打开同一个 Pad、双向编辑和收发聊天、拖动及播放历史、从系统保存对话框导出 HTML 与 TXT。关闭首个窗口后另一窗接管并继续编辑，关闭全部窗口后重新打开同一 Pad，正文和聊天记录均恢复。Linux 的 9 项 Node.js 测试和 11 项单窗口 E2E 通过，其中目录选择测试覆盖并发启动和保留原有持久目录。[Dopame 应用私有目录](https://docs.dopame.ai/guide/files.md)
 
 ### 早期开发镜像
 

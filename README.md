@@ -23,8 +23,8 @@ Etherpad 的 Dopame 桌面应用，支持文档编辑、版本回放、导出和
 
 ## 服务
 
-- 随包带 Etherpad `3.3.22` 及其生产依赖和 RustyDB。首次启动将运行时解包到 `ACDE_APP_DATA/runtime/`，数据库保存在 `ACDE_APP_DATA/var/rusty.db`。
-- 窗口通过同源 HTTP 请求访问 Dopame 分配的后端。Dopame OS 上各窗口的后端将请求转给 `ACDE_APP_DATA/service/ep.sock`，`flock` 确保一次只有一个进程打开数据库。无需配置监听地址、外部数据库或外部服务。
+- 随包带 Etherpad `3.3.22` 及其生产依赖和 RustyDB。首次启动将运行时解包到应用数据目录的 `runtime/`，数据库保存在同一目录的 `var/rusty.db`。
+- Dopame OS 默认使用 `ACDE_APP_DATA`。若系统把该路径置于临时文件系统，且应用私有目录可持久化，则使用私有目录的 `backend/`。各窗口通过同源请求访问后端，后端经数据目录的 `service/ep.sock` 连接共享服务，`flock` 确保一次只有一个进程打开数据库。无需配置监听地址、外部数据库或外部服务。
 - 编辑内容在输入停顿 180 毫秒后保存。各窗口等待 Etherpad 服务通知修订或聊天变化，最长等待 15 秒后重新连接。
 - Dopame OS 需要系统自带的 Bun 或 Node.js、`tar` 和 `flock`。acdev 0.1.3 的打包测试显示，`backend.files` 没有把指定目录中的普通运行时文件复制到安装包，因此只读运行时归档和界面资源放在构建会复制的 `public/` 下。
 
@@ -32,7 +32,7 @@ Etherpad 的 Dopame 桌面应用，支持文档编辑、版本回放、导出和
 
 CI 构建环境使用 Git、Node.js 24、Corepack、Bun 1.4.5、`tar`、`zstd` 与 acdev 1.2.3。Windows 上可单窗口预览。首次启动时界面等待后端展开归档。
 
-2026-12-04 已用赛事方公布的稳定 x86-64 安装镜像复测。该镜像上的双窗口同步、跨窗口聊天和关闭后重开 Pad 暂未通过。[安装镜像](https://dl.0x00.community/iso/dopameos-20261203T125313Z-x86_64.iso)
+2026-12-04 已用赛事方公布的稳定 x86-64 安装镜像复测。[安装镜像](https://dl.0x00.community/iso/dopameos-20261203T125313Z-x86_64.iso)
 
 使用官方 acdev 1.2.3 安装脚本复现 CI 工具版本：
 
@@ -68,7 +68,7 @@ acdev test tests/etherpad.e2e.ts --bail --timeout 180000
 
 2026-12-04 在 GitHub Actions 使用 acdev 1.2.3 通过 Linux `check`、`build`、8 项 Node.js 测试和 11 项单窗口 E2E。[CI 运行](https://github.com/0x00-Migration/app-etherpad-EricEvans-e/actions/runs/47297219711)
 
-稳定镜像实测通过新建及格式编辑、行尾空格、历史滑块拖动及变速回放，以及通过系统对话框保存 HTML 和 TXT。该镜像为每个窗口的后端提供独立的临时数据目录，影响 Pad 持久化和协作。双向编辑和跨窗口聊天在较早的 1122 临时测试镜像通过。[验证记录](docs/architecture.md#自动化和实机验证)
+稳定镜像实测通过五项核心功能。另核对了行尾空格、关闭首个窗口后继续保存，以及关闭所有窗口后重新打开 Pad 并恢复正文和聊天。[验证记录](docs/architecture.md#20261203-稳定镜像)
 
 ## 新功能
 

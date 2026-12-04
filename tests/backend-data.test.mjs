@@ -3,7 +3,9 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { after, before, test } from 'node:test'
-import { extractRuntime, initializeAppData, resolveRuntimeRoot } from '../backend/server.js'
+import * as backend from '../backend/server.js'
+
+const {extractRuntime, initializeAppData, resolveRuntimeRoot} = backend
 
 let dataRoot
 let runtimeRoot
@@ -50,6 +52,29 @@ test('initializes Etherpad writable state entirely inside ACDE_APP_DATA', async 
   } finally {
     await fs.rm(dataRoot, {recursive: true, force: true})
   }
+})
+
+test('uses the app private directory when Dopame provides an ephemeral backend directory', async (t) => {
+  if (process.platform !== 'linux' || (await fs.statfs('/dev/shm')).type !== 0x01021994) {
+    return t.skip('requires a Linux tmpfs')
+  }
+  const temporaryData = await fs.mkdtemp('/dev/shm/etherpad-test-')
+  t.after(() => fs.rm(temporaryData, {recursive: true}))
+  const dataHome = await fs.mkdtemp(path.join(os.tmpdir(), 'etherpad-private-test-'))
+  t.after(() => fs.rm(dataHome, {recursive: true}))
+  if ((await fs.statfs(dataHome)).type === 0x01021994) return t.skip('requires a persistent app private directory')
+
+  const persistentData = path.join(dataHome, 'acde', 'apps', 'etherpad')
+  const appPrivate = path.join(dataHome, 'acde', 'files', 'etherpad')
+  const resolveData = (directory) => backend.resolveDopameDataRoot(directory, 'etherpad', dataHome)
+  await fs.mkdir(persistentData, {recursive: true})
+  assert.equal(await resolveData(temporaryData), temporaryData)
+  await fs.mkdir(appPrivate, {recursive: true})
+  assert.equal(await resolveData(persistentData), persistentData)
+
+  const fallback = path.join(appPrivate, 'backend')
+  assert.deepEqual(await Promise.all([resolveData(temporaryData), resolveData(temporaryData)]), [fallback, fallback])
+  assert.equal(await resolveData(persistentData), fallback)
 })
 
 test('keeps existing user settings and installed plugin state across backend restarts', async () => {

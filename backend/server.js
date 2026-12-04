@@ -4,11 +4,38 @@ import fs from 'node:fs/promises'
 import {promisify} from 'node:util'
 import fsSync from 'node:fs'
 import Module, {createRequire} from 'node:module'
+import {homedir} from 'node:os'
 import path from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {serveSharedEtherpad, startSharedWorker, workerFlag} from './shared-server.js'
 
 export const ETHERPAD_VERSION = '3.3.22'
+
+const TMPFS_MAGIC = 0x01021994
+
+async function directoryExists(directory) {
+  const info = await fs.lstat(directory).catch((error) => {
+    if (error.code !== 'ENOENT') throw error
+  })
+  if (info && !info.isDirectory()) throw new Error(`Expected an Etherpad data directory at ${directory}`)
+  return Boolean(info)
+}
+
+export async function resolveDopameDataRoot(dataRoot, appId, dataHome) {
+  if (!appId || !/^[a-z0-9][a-z0-9._-]*$/.test(appId) || !path.isAbsolute(dataHome)) return dataRoot
+  const privateDir = path.join(dataHome, 'acde', 'files', appId)
+  if (!await directoryExists(privateDir) || (await fs.statfs(privateDir)).type === TMPFS_MAGIC) return dataRoot
+
+  const backendDir = path.join(privateDir, 'backend')
+  // Reuse the chosen store if a later OS build restores the default mount.
+  if (await directoryExists(backendDir)) return backendDir
+
+  // Some Dopame images put ACDE_APP_DATA inside a separate tmpfs for each window.
+  await fs.mkdir(dataRoot, {recursive: true})
+  if ((await fs.statfs(dataRoot)).type !== TMPFS_MAGIC) return dataRoot
+  await fs.mkdir(backendDir, {mode: 0o700, recursive: true})
+  return backendDir
+}
 
 export function resolveRuntimeRoot(moduleUrl = import.meta.url) {
   const packageRoot = path.resolve(path.dirname(fileURLToPath(moduleUrl)), '..')
@@ -299,7 +326,10 @@ export async function runBackend(entry) {
     if (process.argv[3] !== socketPath) throw new Error('Invalid Etherpad service socket')
     await startSharedWorker(socketPath, (socketPath) => startEtherpad({socketPath}))
   } else if (process.platform === 'linux' && process.env.ACDE_APP_SOCKETS) {
-    await serveSharedEtherpad({dataRoot, port: Number(process.env.PORT || 9001), entry})
+    const dataHome = process.env.XDG_DATA_HOME || path.join(homedir(), '.local', 'share')
+    const sharedDataRoot = await resolveDopameDataRoot(dataRoot, process.env.ACDE_APP_ID, dataHome)
+    process.env.ACDE_APP_DATA = sharedDataRoot
+    await serveSharedEtherpad({dataRoot: sharedDataRoot, port: Number(process.env.PORT || 9001), entry})
   } else if (process.env.ACDE_APP_ID) {
     await serveEmbeddedEtherpad()
   } else {
