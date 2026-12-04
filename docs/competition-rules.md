@@ -42,6 +42,8 @@
 4. 导出为 HTML 和纯文本。
 5. 聊天框发的消息另一个窗口收到。
 
+五项按安装后的本地模式验收，由随包 Etherpad 提供数据和协作。跨设备协作可用自托管共享服务复验，参与者用编辑链接进入同一个 Pad。两项复验的操作步骤都在项目 README 中。[本地验收](../README.md#核心功能怎么验) · [跨设备复验](../README.md#在不同设备上编辑同一个-pad)
+
 ## 赛事迁移规则
 
 作品需同时满足完整打包、在干净 Dopame OS 上独立运行、核心清单每项可用。评测 Agent 按清单逐项测试，工程师再人工复核，缺一项即不通过。验收环境仅额外安装卡片列明的“现场安装”服务。需要用户提供密钥的第三方服务不构成核心功能。
@@ -60,7 +62,7 @@ Etherpad 卡片的完整提示为“编辑器是 iframe + contentEditable，先�
 - **历史页渲染**。2026-12-03 在开发 VM 上观察到 Stylo 0.22 在历史链接重载和更新时丢帧。适配版使用构建阶段生成的内联 CSS，从 Etherpad 的历史文本生成行号，并把作者颜色绑定到对应文本片段。应用完成这些调整后，开发 VM 的历史链接重载、拖动和逐条播放期间未出现同类日志。
 - **动态加载**。核心插件经字符串路径 `require`，所以仅把服务器入口打成一个 JS 文件不够。最终 Linux 包内必须存在上游完整源码树、`node_modules`、插件清单与动态运行时需要的静态文件。`scripts/prepare-etherpad.mjs` 将 `upstream/etherpad/src` 完整部署进运行时归档；生成后比对上游非依赖文件清单。
 - **esbuild**。Dopame 卡片把 esbuild 列为原生模块。构建应在 Linux x86-64 准备平台匹配的原生依赖，且在 Dopame OS 运行路径验证其加载；若前端产物可在构建阶段生成，则预构建并确认功能一致。
-- **路径与服务**。页面用同源 `/api/...` 请求，不写死主机名和端口。Dopame 后端 `listen(port)` 被运行时改写为应用私有 AF_UNIX socket，同一应用的多个窗口共享后端。服务进程间优先 AF_UNIX；只支持 TCP 的本地服务应绑定 `127.0.0.1` 并动态分配端口。
+- **路径与服务**。页面用同源 `/api/...` 请求。Dopame 运行时把后端的 `listen(port)` 改写为应用私有 AF_UNIX socket。若运行时为各窗口启动独立后端，Etherpad 的各后端会通过同一个数据目录下的 Unix socket 共用服务。只支持 TCP 的本地服务应绑定 `127.0.0.1` 并动态分配端口。
 - **文件与数据**。需要运行时按路径读取的文件必须随安装包按原相对路径提供。赛事指南写明可通过 `backend.files` 声明，保留目录结构、符号链接和执行位。许可证允许的服务随包运行，数据写入应用数据目录，随进程生命周期正常停止。禁止随包分发的服务只在卡片列为“现场安装”时按可配置地址连接。
 - **页面 API**。运行时没有可读写的 iframe 文档，`confirm()` 恒为 false，`prompt()` 恒为 null；依赖功能需换成页面内操作和对话框。外部链接交系统浏览器，分享链接等须提供应用内打开入口。页面来源是 `http://acde.local`。
 - **验收可访问性**。按钮、链接、输入、下拉、列表项和对话框使用正确原生语义和可读名字，加载、错误和完成状态写成文字。双窗口按同一用户测试，验收检查页面语义而非屏幕坐标。
@@ -77,13 +79,14 @@ acdev 0.1.3 的 Backend 与 `acde.config.jsonc` 参考只列 `backend.entry`、`
 
 CI 的打包测试逐项核对上游 Git 跟踪的 `src/` 文件。Linux x86-64 构建还检查归档包含该平台的 esbuild 二进制。
 
-2026-12-04 本地与 GitHub Actions 均使用 acdev 1.2.3 通过 Linux 配置检查、打包、8 项 Node.js 测试及 11 项单窗口 E2E。[CI 运行](https://github.com/0x00-Migration/app-etherpad-EricEvans-e/actions/runs/47297219711)
+2026-12-04，存储修复提交 `a5a3587` 通过本地 Linux 检查和 GitHub Actions 构建及测试。两处均使用 acdev 1.2.3。[CI 与安装包](https://github.com/0x00-Migration/app-etherpad-EricEvans-e/actions/runs/47309672962)
 
 20261203 稳定镜像最初为各窗口提供独立的临时后端目录。应用包使用 Dopame 私有目录保存共享数据库后，在同一镜像上通过五项核心功能复测，也验证了关闭全部窗口后恢复正文和聊天。1122 临时测试镜像的结果保留为历史记录。[架构和验证记录](architecture.md#20261203-稳定镜像)
 
 ## 本仓库复现与实现记录
 
 - [README](../README.md)：源码复现、构建命令和五项人工验收步骤。
+- [使用手册](user-guide.md)：设置项、导入导出、历史回放和跨设备分享。
 - [Etherpad 实现架构](architecture.md)：上游版本固定、打包、适配 API 与测试覆盖。
 - [原版界面与功能对照记录](original-etherpad-parity-notes.md)：用户截图、iframe 实测和 UI 差异。
 - [原版界面对齐计划](superpowers/plans/2026-12-02-etherpad-original-parity.md)：分阶段设计与验收范围。

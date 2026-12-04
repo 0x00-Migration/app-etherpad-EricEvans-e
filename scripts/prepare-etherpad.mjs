@@ -121,6 +121,7 @@ async function prepare() {
     'app.css': 'src/main.css',
     'dopame-routes.cjs': 'adapter/dopame-routes.cjs', 'changeset.cjs': 'adapter/changeset.cjs',
     'pad-update-signal.cjs': 'adapter/pad-update-signal.cjs',
+    'shared-access.cjs': 'adapter/shared-access.cjs',
     'etherpad-icons.woff2': 'upstream/etherpad/src/static/font/fontawesome-etherpad.woff2',
     'etherpad-icons.woff': 'upstream/etherpad/src/static/font/fontawesome-etherpad.woff',
   })) {
@@ -131,6 +132,9 @@ async function prepare() {
   const upstreamFonts = path.join(upstream, 'src', 'static', 'font')
   for (const font of await fs.readdir(upstreamFonts)) {
     if (/\.(?:otf|ttf|woff2?)$/i.test(font)) await fs.copyFile(path.join(upstreamFonts, font), path.join(fonts, font))
+  }
+  for (const file of ['PlayfairDisplay.ttf', 'OFL-PlayfairDisplay.txt']) {
+    await fs.copyFile(path.join(projectRoot, 'assets', 'editor-fonts', file), path.join(fonts, file))
   }
   const [html, sourceCss, languageScript, appScript] = await Promise.all([
     fs.readFile(path.join(projectRoot, 'index.html'), 'utf8'),

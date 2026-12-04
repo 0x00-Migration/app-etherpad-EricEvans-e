@@ -66,6 +66,8 @@ test('builds a relocatable Etherpad archive for this platform', async () => {
       ['etherpad-icons.woff2', 'upstream/etherpad/src/static/font/fontawesome-etherpad.woff2'],
       ['etherpad-icons.woff', 'upstream/etherpad/src/static/font/fontawesome-etherpad.woff'],
       ['fonts/RobotoMono-Regular.ttf', 'upstream/etherpad/src/static/font/RobotoMono-Regular.ttf'],
+      ['fonts/PlayfairDisplay.ttf', 'assets/editor-fonts/PlayfairDisplay.ttf'],
+      ['fonts/OFL-PlayfairDisplay.txt', 'assets/editor-fonts/OFL-PlayfairDisplay.txt'],
     ]) {
       assert.equal(await fs.readFile(path.join(path.dirname(packageDir), 'etherpad-ui', file), 'utf8'), await fs.readFile(new URL(`../${source}`, import.meta.url), 'utf8'))
     }

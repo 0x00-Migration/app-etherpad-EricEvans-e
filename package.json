@@ -6,6 +6,7 @@
     "dev": "bun run prepare:runtime && acdev dev",
     "build": "bun run prepare:runtime && acdev build",
     "check": "acdev check",
+    "serve:shared": "node scripts/serve-shared.mjs",
     "prepare:runtime": "node scripts/prepare-etherpad.mjs"
   },
   "packageManager": "bun@1.4.5",

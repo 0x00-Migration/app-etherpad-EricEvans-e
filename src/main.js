@@ -48,6 +48,59 @@ const shareLink = $('#share-link')
 const shareEmbed = $('#share-embed')
 const usersPanel = $('#users-panel')
 const appError = $('#app-error')
+const desktopOrigin = 'http://acde.local'
+
+function parseServerOrigin(value) {
+  try {
+    const url = new URL(value)
+    if (['http:', 'https:'].includes(url.protocol) && !url.username && !url.password && url.pathname === '/' && !url.search && !url.hash) return url.origin
+  } catch { /* An empty or malformed address selects the local backend. */ }
+  return null
+}
+
+const remoteServer = location.origin === desktopOrigin
+  ? parseServerOrigin(new URLSearchParams(location.search).get('server')) : null
+const sharedServer = remoteServer || (document.documentElement.dataset.sharedEtherpad ? location.origin : null)
+const scopedStorageKey = (key) => sharedServer ? `${key}:${sharedServer}` : key
+const editKeyPattern = /^[a-f0-9]{64}$/
+const sharedEditKey = (padId) => localStorage.getItem(scopedStorageKey(`etherpad.share-edit.${padId}`))
+function rememberSharedEditKey(padId, key) {
+  if (sharedServer && typeof key === 'string' && editKeyPattern.test(key)) {
+    localStorage.setItem(scopedStorageKey(`etherpad.share-edit.${padId}`), key)
+  }
+}
+
+const sharedAuthorSession = (() => {
+  if (!sharedServer) return null
+  const key = scopedStorageKey('etherpad.share-author')
+  const stored = localStorage.getItem(key)
+  if (stored && editKeyPattern.test(stored)) return stored
+  const bytes = crypto.getRandomValues(new Uint8Array(32))
+  const session = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
+  localStorage.setItem(key, session)
+  return session
+})()
+
+function desktopPadPath(path) {
+  if (!remoteServer) return path
+  const url = new URL(path, location.origin)
+  const route = new URLSearchParams(url.hash.slice(1))
+  const readOnlyId = /^\/read-only\/([^/]+)$/.exec(url.pathname)?.[1]
+  if (readOnlyId) {
+    route.set('pad', state.padId)
+    route.set('readonly', readOnlyId)
+  }
+  const query = new URLSearchParams({server: remoteServer})
+  const hash = route.toString()
+  return `/?${query}${hash ? `#${hash}` : ''}`
+}
+
+if (sharedServer) {
+  $('#shared-server-status').hidden = false
+  $('#shared-server-address').textContent = sharedServer
+  $('#return-local').classList.toggle('is-hidden', !remoteServer)
+  $('#return-local').addEventListener('click', () => { location.href = '/' })
+}
 
 const reducedMotionPreference = window.matchMedia?.('(prefers-reduced-motion: reduce)')
 const applyReducedMotionPreference = () => document.documentElement.classList.toggle('reduce-motion', !!reducedMotionPreference?.matches)
@@ -147,7 +200,7 @@ const state = {
   emptyEditorPlaceholder: false,
 }
 const authorMapper = (() => {
-  const key = 'etherpad.author-mapper'
+  const key = scopedStorageKey('etherpad.author-mapper')
   let value = localStorage.getItem(key)
   if (!value) {
     value = `dopame-${Date.now()}-${Math.random().toString(36).slice(2)}`
@@ -157,8 +210,19 @@ const authorMapper = (() => {
 })()
 const presenceSessionId = `window-${Date.now()}-${Math.random().toString(36).slice(2)}`
 let saveSequence = 0
-async function request(path, {binary = false, ...options} = {}) {
-  const response = await fetch(path, {headers: {'Content-Type': 'application/json', ...(options.headers || {})}, ...options})
+async function request(path, {binary = false, headers = {}, accessReadOnlyId, accessEditKey, ...options} = {}) {
+  const requestHeaders = {'Content-Type': 'application/json', ...headers}
+  if (sharedServer && path.startsWith('/dopame/api/')) {
+    requestHeaders['X-Etherpad-Session'] = sharedAuthorSession
+    const padId = /^\/dopame\/api\/pads\/([A-Za-z0-9_-]+)(?:\/|\?|$)/.exec(path)?.[1]
+    if (padId) {
+      const readOnlyId = accessReadOnlyId === undefined ? (state.padId === padId ? state.readOnlyId : null) : accessReadOnlyId
+      const editKey = accessEditKey || sharedEditKey(padId)
+      if (readOnlyId) requestHeaders['X-Etherpad-Read-Only'] = readOnlyId
+      else if (editKey) requestHeaders['X-Etherpad-Edit-Key'] = editKey
+    }
+  }
+  const response = await fetch(remoteServer ? new URL(path, remoteServer).href : path, {...options, headers: requestHeaders})
   const type = response.headers.get('content-type') || ''
   if (!response.ok) {
     const message = type.includes('json') ? (await response.json()).error : await response.text()
@@ -342,10 +406,24 @@ function persistUserSetting(key, value) {
   applyViewSettings(effectiveViewSettings(state.padSettings, settings))
 }
 
+const padSettingsFields = {
+  'pad-setting-show-chat': ['showChat', true],
+  'pad-setting-sticky-chat': ['alwaysShowChat', false],
+  'pad-setting-chat-users': ['chatAndUsers', false],
+  'pad-setting-author-colors': ['showAuthorColors', true, 'view'],
+  'pad-setting-fade-authors': ['fadeInactiveAuthorColors', true, 'view'],
+  'pad-setting-line-numbers': ['showLineNumbers', true, 'view'],
+  'pad-setting-rtl': ['rtlIsTrue', false, 'view'],
+  'pad-setting-enforce': ['enforceSettings', false],
+  'pad-setting-font': ['padFontFamily', '', 'view'],
+  'pad-setting-language': ['lang', 'zh-CN'],
+}
+let padSettingsVersion = 0
+let pendingPadSettings = null
+let padSettingsSave = null
+
 function fillSettingsForm(padSettings) {
-  state.padSettings = padSettings
   const user = readUserSettings()
-  const padView = padSettings.view || {}
   const userFields = {
     'setting-show-chat': ['showChat', true],
     'setting-sticky-chat': ['alwaysShowChat', false],
@@ -356,23 +434,25 @@ function fillSettingsForm(padSettings) {
     'setting-rtl': ['rtlIsTrue', false],
     'setting-dark-mode': ['darkMode', false],
   }
-  for (const [id, [key, defaultValue]] of Object.entries(userFields)) $( `#${id}`).checked = (user[key] ?? defaultValue) === true
+  for (const [id, [key, defaultValue]] of Object.entries(userFields)) {
+    const input = $(`#${id}`)
+    input.checked = (user[key] ?? defaultValue) === true
+    updateCheckboxClass(input)
+  }
   $('#setting-font').value = user.padFontFamily || ''
   $('#setting-language').value = user.lang || 'zh-CN'
 
-  const padFields = {
-    'pad-setting-show-chat': ['showChat', true, padSettings],
-    'pad-setting-sticky-chat': ['alwaysShowChat', false, padSettings],
-    'pad-setting-chat-users': ['chatAndUsers', false, padSettings],
-    'pad-setting-author-colors': ['showAuthorColors', true, padView],
-    'pad-setting-fade-authors': ['fadeInactiveAuthorColors', true, padView],
-    'pad-setting-line-numbers': ['showLineNumbers', true, padView],
-    'pad-setting-rtl': ['rtlIsTrue', false, padView],
-    'pad-setting-enforce': ['enforceSettings', false, padSettings],
+  for (const [id, [key, defaultValue, section]] of Object.entries(padSettingsFields)) {
+    const input = $(`#${id}`)
+    const source = section ? padSettings[section] : padSettings
+    const value = source?.[key] ?? defaultValue
+    if (input.type === 'checkbox') {
+      input.checked = value === true
+      updateCheckboxClass(input)
+    } else {
+      input.value = value
+    }
   }
-  for (const [id, [key, defaultValue, source]] of Object.entries(padFields)) $(`#${id}`).checked = (source[key] ?? defaultValue) === true
-  $('#pad-setting-font').value = padView.padFontFamily || ''
-  $('#pad-setting-language').value = padSettings.lang || 'zh-CN'
   const editable = state.canEditPadSettings
   for (const input of settingsPanel.querySelectorAll('input,select')) {
     if (input.id.startsWith('pad-setting-')) input.disabled = !editable
@@ -384,17 +464,32 @@ function fillSettingsForm(padSettings) {
   setHidden($('#delete-pad-with-token'), state.deletionToken == null)
 }
 
-async function loadSettings() {
-  await sendPresence()
-  const [settings, authorData] = await Promise.all([
-    request(padUrl(`/settings?mapper=${encodeURIComponent(authorMapper)}&name=${encodeURIComponent(state.authorName)}`)),
-    request(padUrl(`/authors?mapper=${encodeURIComponent(authorMapper)}&name=${encodeURIComponent(state.authorName)}`)),
-  ])
+async function readPadSettings({populate = false} = {}) {
+  if (padSettingsSave) return
+  const controller = state.updatesController
+  const version = ++padSettingsVersion
+  const settings = await request(padUrl(`/settings?mapper=${encodeURIComponent(authorMapper)}&name=${encodeURIComponent(state.authorName)}`))
+  if (controller !== state.updatesController || version !== padSettingsVersion) return
+
+  const wasEnforced = !!state.padSettings?.enforceSettings && !state.canEditPadSettings
+  const isEnforced = !!settings.options.enforceSettings && !settings.canEditPadSettings
   state.canEditPadSettings = settings.canEditPadSettings
   state.padWideSettingsEnabled = settings.enablePadWideSettings
   state.canDeletePad = settings.canDeletePad
-  applyViewSettings(effectiveViewSettings(settings.options))
-  fillSettingsForm(settings.options)
+  state.padSettings = settings.options
+  if (populate || wasEnforced || isEnforced) applyViewSettings(effectiveViewSettings())
+  if (populate || !settingsPanel.hidden) fillSettingsForm(state.padSettings)
+}
+
+async function loadSettings() {
+  const controller = state.updatesController
+  await sendPresence()
+  if (controller !== state.updatesController) return
+  const [, authorData] = await Promise.all([
+    readPadSettings({populate: true}),
+    request(padUrl(`/authors?mapper=${encodeURIComponent(authorMapper)}&name=${encodeURIComponent(state.authorName)}`)),
+  ])
+  if (controller !== state.updatesController) return
   $('#author-name').value = authorData.self.name || state.authorName
   renderParticipants(authorData.contributors)
   renderAuthorColors(authorData.palette, authorData.self.colorId)
@@ -450,20 +545,10 @@ async function refreshParticipants() {
   renderAuthorColors(authors.palette, authors.self.colorId)
 }
 
-async function refreshPadSettingsIfEnforced() {
+async function refreshPadSettings() {
   if (!state.padId || state.readOnlyId) return
-  try {
-    const settings = await request(padUrl('/settings'))
-    const wasEnforced = !!state.padSettings?.enforceSettings && !state.canEditPadSettings
-    const isEnforced = !!settings.options.enforceSettings && !settings.canEditPadSettings
-    state.canEditPadSettings = settings.canEditPadSettings
-    state.padWideSettingsEnabled = settings.enablePadWideSettings
-    state.padSettings = settings.options
-    if (wasEnforced || isEnforced) {
-      applyViewSettings(effectiveViewSettings(settings.options))
-      if (!settingsPanel.hidden) fillSettingsForm(settings.options)
-    }
-  } catch (error) { console.warn('Could not refresh Pad settings:', error.message) }
+  try { await readPadSettings() }
+  catch (error) { console.warn('Could not refresh Pad settings:', error.message) }
 }
 
 async function sendPresence() {
@@ -482,26 +567,39 @@ async function leavePresence() {
   }
 }
 
-async function savePadSettings() {
-  const view = {
-    showAuthorColors: $('#pad-setting-author-colors').checked,
-    fadeInactiveAuthorColors: $('#pad-setting-fade-authors').checked,
-    showLineNumbers: $('#pad-setting-line-numbers').checked,
-    rtlIsTrue: $('#pad-setting-rtl').checked,
-    padFontFamily: $('#pad-setting-font').value,
-  }
-  const options = {
-    showChat: $('#pad-setting-show-chat').checked,
-    alwaysShowChat: $('#pad-setting-sticky-chat').checked,
-    chatAndUsers: $('#pad-setting-chat-users').checked,
-    enforceSettings: $('#pad-setting-enforce').checked,
-    lang: $('#pad-setting-language').value,
-    view,
-  }
-  const result = await request(padUrl('/settings'), {method: 'PUT', body: JSON.stringify({options, ...identity()})})
-  state.padSettings = result.options
-  applyViewSettings(effectiveViewSettings(result.options))
-  fillSettingsForm(result.options)
+function mergePadSettings(earlier, later) {
+  return {...earlier, ...later, view: {...earlier?.view, ...later.view}}
+}
+
+function savePadSettings(change) {
+  pendingPadSettings = mergePadSettings(pendingPadSettings, change)
+  padSettingsVersion++
+  if (padSettingsSave) return
+
+  const url = padUrl('/settings')
+  const author = identity()
+  const controller = state.updatesController
+  padSettingsSave = (async () => {
+    while (pendingPadSettings) {
+      const options = pendingPadSettings
+      pendingPadSettings = null
+      try {
+        const result = await request(url, {method: 'PUT', body: JSON.stringify({options, ...author})})
+        if (controller === state.updatesController) {
+          state.canEditPadSettings = result.canEditPadSettings
+          state.padSettings = result.options
+        }
+      } catch (error) {
+        if (pendingPadSettings) pendingPadSettings = mergePadSettings(options, pendingPadSettings)
+        else if (controller === state.updatesController) showAppError(error)
+      }
+    }
+    // Keep the controls responsive. Only refill them after the newest edit is saved.
+    if (controller === state.updatesController) {
+      applyViewSettings(effectiveViewSettings())
+      fillSettingsForm(state.padSettings)
+    }
+  })().finally(() => { padSettingsSave = null })
 }
 
 function bindSettingsForm() {
@@ -514,11 +612,14 @@ function bindSettingsForm() {
   $('#setting-font').addEventListener('change', (event) => persistUserSetting('padFontFamily', event.currentTarget.value))
   $('#setting-language').addEventListener('change', (event) => persistUserSetting('lang', event.currentTarget.value))
 
-  const padSettingsInputs = [...settingsPanel.querySelectorAll('input,select')]
-    .filter((input) => input.id.startsWith('pad-setting-'))
-  for (const input of padSettingsInputs) input.addEventListener('change', () => {
-    savePadSettings().catch((error) => { setHidden(appError, false); appError.textContent = error.message })
-  })
+  for (const [id, [key, , section]] of Object.entries(padSettingsFields)) {
+    $(`#${id}`).addEventListener('change', (event) => {
+      if (!state.canEditPadSettings || state.readOnlyId) return
+      const input = event.currentTarget
+      const change = {[key]: input.type === 'checkbox' ? input.checked : input.value}
+      savePadSettings(section ? {[section]: change} : change)
+    })
+  }
   $('#author-name').addEventListener('change', async () => {
     state.authorName = $('#author-name').value.trim().slice(0, 128) || 'Dopame 用户'
     localStorage.setItem('etherpad.author-name', state.authorName)
@@ -803,21 +904,26 @@ async function refreshPad(padId, controller) {
   }
 }
 
-async function openPad(padId, {readOnlyId = null, deletionToken = null} = {}) {
+async function openPad(padId, {readOnlyId = null, deletionToken = null, editKey = null} = {}) {
   const name = String(padId || '').trim()
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(name)) throw new Error(uiLanguage.get('Pad 名称仅支持 1–64 位字母、数字、下划线和连字符。'))
   if (state.padId === name && state.readOnlyId === readOnlyId) return
   await finishSaving()
-  const access = await request(`/dopame/api/pads/${encodeURIComponent(name)}/access?id=${encodeURIComponent(name)}${readOnlyId ? `&readOnlyId=${encodeURIComponent(readOnlyId)}` : ''}`)
+  const accessEditKey = typeof editKey === 'string' && editKeyPattern.test(editKey) ? editKey : null
+  const access = await request(`/dopame/api/pads/${encodeURIComponent(name)}/access?id=${encodeURIComponent(name)}${readOnlyId ? `&readOnlyId=${encodeURIComponent(readOnlyId)}` : ''}`, {
+    accessReadOnlyId: readOnlyId, accessEditKey,
+  })
+  if (!readOnlyId) rememberSharedEditKey(name, accessEditKey)
   await leavePresence()
   readOnlyId = access.readOnlyId
   state.readOnlyId = readOnlyId
   state.deletionToken = deletionToken
-  const pad = await request(`/dopame/api/pads/${encodeURIComponent(name)}`)
+  const pad = await request(`/dopame/api/pads/${encodeURIComponent(name)}`, {accessReadOnlyId: readOnlyId})
   state.updatesController?.abort()
   stopTimesliderPlayback()
   state.padId = name
   editor.contentEditable = String(!state.readOnlyId)
+  editor.setAttribute('aria-readonly', String(!!state.readOnlyId))
   setHidden($('#import-actions'), !!state.readOnlyId)
   importFile.disabled = !!state.readOnlyId
   selectImportFile(null)
@@ -854,6 +960,7 @@ async function openPad(padId, {readOnlyId = null, deletionToken = null} = {}) {
   updateLineNumbers()
   $('#author-name').value = state.authorName
   padTitle.textContent = name
+  padTitle.title = name
   setHidden(homePanel, true)
   setHidden(editorPanel, false)
   setHidden($('#pad-toolbar'), false)
@@ -890,20 +997,20 @@ async function openPad(padId, {readOnlyId = null, deletionToken = null} = {}) {
   if (!state.readOnlyId) {
     state.presenceTimer = setInterval(() => {
       void sendPresence().then(refreshParticipants).catch((error) => console.warn('Could not refresh participants:', error.message))
-      void refreshPadSettingsIfEnforced()
+      void refreshPadSettings()
     }, 5000)
   }
   const hash = new URLSearchParams({pad: name})
   if (state.readOnlyId) {
     document.body.dataset.padId = name
     document.body.dataset.readOnlyId = state.readOnlyId
-    history.replaceState(null, '', readOnlyPadPath(state.readOnlyId))
+    history.replaceState(null, '', desktopPadPath(readOnlyPadPath(state.readOnlyId)))
   } else {
     document.body.removeAttribute('data-read-only-id')
     document.body.removeAttribute('data-pad-id')
-    history.replaceState({etherpadPadId: name, etherpadView: 'live'}, '', `/#${hash}`)
+    history.replaceState({etherpadPadId: name, etherpadView: 'live'}, '', desktopPadPath(`/#${hash}`))
   }
-  if (state.deletionToken && !localStorage.getItem(`etherpad.deletion-token-shown.${name}`)) {
+  if (state.deletionToken && !localStorage.getItem(scopedStorageKey(`etherpad.deletion-token-shown.${name}`))) {
     $('#deletion-token-value').value = state.deletionToken
     $('#deletion-token-copy-status').textContent = ''
     setHidden($('#deletion-token-modal'), false)
@@ -915,10 +1022,10 @@ async function waitForBackend() {
   const submitButtons = createForm.querySelectorAll('button[type="submit"]')
   for (const button of submitButtons) button.disabled = true
   uiLanguage.text(homeError, '正在启动 Etherpad…')
-  const deadline = Date.now() + 120_000
+  const deadline = Date.now() + (remoteServer ? 12_000 : 120_000)
   while (Date.now() < deadline) {
     try {
-      await request('/health')
+      await request('/health', remoteServer ? {signal: AbortSignal.timeout(4000)} : undefined)
       homeError.textContent = ''
       for (const button of submitButtons) button.disabled = false
       return
@@ -944,20 +1051,114 @@ function sharedRevision(route) {
 async function openSharedPad(value) {
   const invalidLink = () => new Error(uiLanguage.get('请输入有效的 Etherpad 分享链接。'))
   let url
-  try { url = new URL(value, location.origin) }
+  try { url = new URL(value, sharedServer || location.origin) }
   catch { throw invalidLink() }
-  if (url.origin !== location.origin) throw invalidLink()
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search) throw invalidLink()
   const route = new URLSearchParams(url.hash.slice(1))
   const readOnlyId = /^\/read-only\/([^/]+)$/.exec(url.pathname)?.[1]
+  const padId = route.get('pad')
+  const isServerAddress = !url.hash && url.pathname === '/'
+  if (!readOnlyId && (url.pathname !== '/' || (!padId && !isServerAddress))) throw invalidLink()
+
+  if (url.origin !== (sharedServer || location.origin)) {
+    if (location.origin !== desktopOrigin) throw invalidLink()
+    if (url.origin === location.origin) {
+      location.href = `${url.pathname}${url.hash}`
+      return
+    }
+    try {
+      const response = await fetch(`${url.origin}/dopame/shared`, {signal: AbortSignal.timeout(8000)})
+      if (!response.ok || (await response.json()).sharedPadProtocol !== 1) throw invalidLink()
+    } catch { throw new Error(uiLanguage.get('无法连接 Etherpad 共享服务，请检查地址。')) }
+    await finishSaving()
+    await leavePresence()
+    if (readOnlyId) route.set('readonly', readOnlyId)
+    const query = new URLSearchParams({server: url.origin})
+    const hash = route.toString()
+    location.href = `/?${query}${hash ? `#${hash}` : ''}`
+    return
+  }
+
+  if (isServerAddress && sharedServer) return
   if (readOnlyId) {
     const context = await request(`/dopame/api/read-only/${readOnlyId}`)
     await openPad(context.padId, {readOnlyId: context.readOnlyId})
   } else {
-    const padId = route.get('pad')
-    if (url.pathname !== '/' || !padId) throw invalidLink()
-    await openPad(padId, {readOnlyId: route.get('readonly')})
+    if (!padId) throw invalidLink()
+    await openPad(padId, {readOnlyId: route.get('readonly'), editKey: route.get('edit')})
   }
   if (route.get('view') === 'timeslider') await openTimeslider(sharedRevision(route))
+}
+
+// Dopame's text inputs render selection ranges but don't position them with the mouse.
+if (/\bacde\//.test(navigator.userAgent)) {
+  const measure = document.createElement('canvas').getContext('2d')
+  const words = new Intl.Segmenter(undefined, {granularity: 'word'})
+  let nameDrag = null
+  let nameWasDragged = false
+
+  function padNameOffset(clientX) {
+    const input = padNameInput
+    const rect = input.getBoundingClientRect()
+    if (clientX <= rect.left) return 0
+    if (clientX >= rect.right) return input.value.length
+    const style = getComputedStyle(input)
+    const x = clientX - rect.left - input.clientLeft - parseFloat(style.paddingLeft) + input.scrollLeft
+    if (x <= 0) return 0
+    measure.font = style.font
+    const value = input.value
+    const offsets = Array.from(caretCharacters.segment(value), ({index}) => index)
+    offsets.push(value.length)
+    const widthAt = (index) => measure.measureText(value.slice(0, offsets[index])).width
+    let first = 0
+    let last = offsets.length - 1
+    while (last - first > 1) {
+      const middle = Math.floor((first + last) / 2)
+      if (widthAt(middle) < x) first = middle
+      else last = middle
+    }
+    return offsets[x - widthAt(first) < widthAt(last) - x ? first : last]
+  }
+
+  function selectPadName(anchor, focus) {
+    padNameInput.setSelectionRange(Math.min(anchor, focus), Math.max(anchor, focus),
+      anchor === focus ? 'none' : anchor < focus ? 'forward' : 'backward')
+  }
+
+  padNameInput.addEventListener('pointerdown', (event) => {
+    if (!measure || event.button !== 0 || event.pointerType !== 'mouse' || padNameInput.disabled) return
+    event.preventDefault()
+    const offset = padNameOffset(event.clientX)
+    const previousAnchor = padNameInput.selectionDirection === 'backward'
+      ? padNameInput.selectionEnd : padNameInput.selectionStart
+    const anchor = event.shiftKey ? previousAnchor : offset
+    padNameInput.focus()
+    selectPadName(anchor, offset)
+    nameDrag = {id: event.pointerId, anchor, x: event.clientX}
+    nameWasDragged = false
+  })
+
+  function extendPadNameSelection(event) {
+    if (event.pointerId !== nameDrag?.id) return
+    if (Math.abs(event.clientX - nameDrag.x) >= 3) nameWasDragged = true
+    if (nameWasDragged) selectPadName(nameDrag.anchor, padNameOffset(event.clientX))
+  }
+
+  window.addEventListener('pointermove', (event) => {
+    if (event.buttons & 1) extendPadNameSelection(event)
+  })
+  window.addEventListener('pointerup', (event) => {
+    extendPadNameSelection(event)
+    if (event.pointerId === nameDrag?.id) nameDrag = null
+  })
+  window.addEventListener('pointercancel', () => { nameDrag = null })
+  padNameInput.addEventListener('blur', () => { nameDrag = null })
+  padNameInput.addEventListener('dblclick', (event) => {
+    if (!measure || event.button !== 0 || nameWasDragged) return
+    const offset = padNameOffset(event.clientX)
+    const word = words.segment(padNameInput.value).containing(offset)
+    if (word) selectPadName(word.index, word.index + word.segment.length)
+  })
 }
 
 createForm.addEventListener('submit', async (event) => {
@@ -971,6 +1172,7 @@ createForm.addEventListener('submit', async (event) => {
     }
     const padId = value || `pad-${Date.now().toString(36)}`
     const result = await request('/dopame/api/pads', {method: 'POST', body: JSON.stringify({padId, ...identity()})})
+    rememberSharedEditKey(padId, result.editKey)
     await openPad(padId, {deletionToken: result.deletionToken})
   } catch (error) {
     homeError.textContent = error.message
@@ -984,6 +1186,7 @@ async function finishSaving({waitForServerEdit = true} = {}) {
     clearTimeout(state.timer)
     if (!await savePad()) throw new Error(uiLanguage.get('还有更改尚未保存，请检查连接。'))
   }
+  await padSettingsSave
 }
 
 $('#new-pad').addEventListener('click', async () => {
@@ -1000,7 +1203,7 @@ $('#new-pad').addEventListener('click', async () => {
   setHidden(editorPanel, true)
   setHidden(homePanel, false)
   renderRecentPads()
-  history.replaceState(null, '', '/')
+  history.replaceState(null, '', desktopPadPath('/'))
 })
 
 editor.addEventListener('beforeinput', (event) => {
@@ -1213,6 +1416,7 @@ function ensureEditorCaret() {
 const editorCaret = $('#editor-caret')
 const editorLayout = editor.parentElement
 let caretFrame = null
+let caretBlinkTimer
 let verticalCaretGoal = null
 const caretCharacters = new Intl.Segmenter(undefined, {granularity: 'grapheme'})
 
@@ -1478,6 +1682,8 @@ function scheduleEditorCaret() {
   if (caretFrame != null) return
   caretFrame = requestAnimationFrame(() => {
     caretFrame = null
+    clearTimeout(caretBlinkTimer)
+    editorCaret.classList.remove('is-blinking')
     const selection = getSelection()
     if (document.activeElement !== editor || !document.hasFocus() || !editor.isContentEditable ||
         state.composing || !selection.rangeCount || !selection.isCollapsed || !editor.contains(selection.anchorNode)) {
@@ -1492,6 +1698,9 @@ function scheduleEditorCaret() {
     editorCaret.style.left = `${rect.left - layout.left + editorLayout.scrollLeft}px`
     editorCaret.style.top = `${rect.top - layout.top + editorLayout.scrollTop + 3}px`
     editorCaret.style.height = `${Math.max(1, rect.height - 6)}px`
+    caretBlinkTimer = setTimeout(() => {
+      if (!editorCaret.hidden) editorCaret.classList.add('is-blinking')
+    }, 300)
   })
 }
 
@@ -1522,6 +1731,7 @@ editor.addEventListener('focus', () => {
   scheduleEditorCaret()
 })
 editor.addEventListener('blur', () => {
+  clearTimeout(caretBlinkTimer)
   editorCaret.hidden = true
   verticalCaretGoal = null
   mouseSelection = null
@@ -2126,9 +2336,9 @@ async function openTimeslider(revision = null, {pushHistory = true} = {}) {
   const url = timesliderUrl(revisionSlider.value)
   const current = new URLSearchParams(location.hash.slice(1))
   if (pushHistory && current.get('view') !== 'timeslider') {
-    history.pushState({etherpadPadId: state.padId, etherpadView: 'timeslider'}, '', url)
+    history.pushState({etherpadPadId: state.padId, etherpadView: 'timeslider'}, '', desktopPadPath(url))
   } else {
-    history.replaceState({etherpadPadId: state.padId, etherpadView: 'timeslider'}, '', url)
+    history.replaceState({etherpadPadId: state.padId, etherpadView: 'timeslider'}, '', desktopPadPath(url))
   }
 }
 
@@ -2228,7 +2438,7 @@ function returnToLivePad({updateUrl = true} = {}) {
   setHidden(historyPanel, true)
   setHidden($('#pad-toolbar'), false)
   setHidden($('#pad-live-view'), false)
-  setHidden(chatToggle, state.readOnlyId != null || readUserSettings().showChat === false || state.chatAndUsersPinned)
+  setHidden(chatToggle, state.readOnlyId != null || effectiveViewSettings().showChat === false || state.chatAndUsersPinned)
   setHidden(chatPanel, !state.chatOpen || (chatToggle.hidden && !state.chatAndUsersPinned))
   if (!chatPanel.hidden) {
     state.chatUnread = 0
@@ -2241,7 +2451,7 @@ function returnToLivePad({updateUrl = true} = {}) {
   setWindowTitle(`${state.padId} · Etherpad`)
   if (updateUrl) {
     const url = state.readOnlyId ? readOnlyPadPath(state.readOnlyId) : `/#pad=${encodeURIComponent(state.padId)}`
-    history.replaceState({etherpadPadId: state.padId, etherpadView: 'live'}, '', url)
+    history.replaceState({etherpadPadId: state.padId, etherpadView: 'live'}, '', desktopPadPath(url))
   }
 }
 $('#timeslider-return-live').addEventListener('click', () => {
@@ -2282,7 +2492,7 @@ async function loadRevision(revision) {
     else uiLanguage.text($('#timeslider-authors'), value.author || '未知作者')
     uiLanguage.text(revisionLabel, '修订 {0} / 共 {1}', revision + 1, Number(revisionSlider.max) + 1)
     if (!historyPanel.hidden && new URLSearchParams(location.hash.slice(1)).get('view') === 'timeslider') {
-      history.replaceState({etherpadPadId: state.padId, etherpadView: 'timeslider'}, '', timesliderUrl(revision))
+      history.replaceState({etherpadPadId: state.padId, etherpadView: 'timeslider'}, '', desktopPadPath(timesliderUrl(revision)))
     }
     if (!sharePanel.hidden) renderShareLinks()
     return true
@@ -2296,7 +2506,9 @@ async function loadRevision(revision) {
 function restorePadViewFromUrl() {
   if (!state.padId) return
   const route = new URLSearchParams(location.hash.slice(1))
-  const currentPad = state.readOnlyId ? location.pathname === readOnlyPadPath(state.readOnlyId) : route.get('pad') === state.padId
+  const currentPad = state.readOnlyId
+    ? (remoteServer ? route.get('readonly') === state.readOnlyId : location.pathname === readOnlyPadPath(state.readOnlyId))
+    : route.get('pad') === state.padId
   if (!currentPad) return
   if (route.get('view') === 'timeslider') {
     const revision = sharedRevision(route)
@@ -2387,7 +2599,20 @@ for (const format of Object.keys(exportFormats)) {
 }
 downloadButton.addEventListener('click', async () => {
   if (!state.export?.filename) return
-  const {content, filename} = state.export
+  const {content, filename, format} = state.export
+  if (typeof window.showSaveFilePicker !== 'function') {
+    const mime = {html: 'text/html;charset=utf-8', text: 'text/plain;charset=utf-8',
+      pdf: 'application/pdf', docx: docxMimeType, etherpad: 'application/x-etherpad'}
+    const link = document.createElement('a')
+    link.href = URL.createObjectURL(new Blob([content], {type: mime[format]}))
+    link.download = filename
+    document.body.append(link)
+    link.click()
+    link.remove()
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+    uiLanguage.text(exportStatus, '已开始下载 {0}', filename)
+    return
+  }
   try {
     const file = await showSaveFilePicker({suggestedName: filename})
     const stream = await file.createWritable()
@@ -2452,6 +2677,7 @@ archiveForm.addEventListener('submit', async (event) => {
       headers: {'Content-Type': 'application/x-etherpad', 'X-Etherpad-Mapper': authorMapper},
       body: await file.text(),
     })
+    rememberSharedEditKey(result.padId, result.editKey)
     await openPad(result.padId, {deletionToken: result.deletionToken})
     setHidden(archiveModal, true)
     selectImportFile(null)
@@ -2613,10 +2839,21 @@ function renderShareLinks() {
   const revision = historyPanel.hidden ? null : state.historyRevision
   let path = readOnlyId ? readOnlyPadPath(readOnlyId) : `/#pad=${encodeURIComponent(state.padId)}`
   if (revision != null) path = timesliderUrl(revision, readOnlyId)
-  const url = `${location.origin}${path}`
+  const url = sharedLinkUrl(path, readOnlyId)
   const name = readOnlyId ? 'embed_readonly' : 'embed_readwrite'
   shareLink.value = url
   shareEmbed.value = `<iframe name="${name}" src="${url.replaceAll('&', '&amp;')}" width="100%" height="400" frameborder="0"></iframe>`
+}
+
+function sharedLinkUrl(path, readOnlyId) {
+  const url = new URL(path, sharedServer || location.origin)
+  const editKey = sharedServer && !readOnlyId && sharedEditKey(state.padId)
+  if (editKey) {
+    const route = new URLSearchParams(url.hash.slice(1))
+    route.set('edit', editKey)
+    url.hash = route.toString()
+  }
+  return url.href
 }
 
 async function copyValue(selector) {
@@ -2646,7 +2883,7 @@ $('#copy-deletion-token').addEventListener('click', async () => {
   }
 })
 $('#deletion-token-ack').addEventListener('click', () => {
-  localStorage.setItem(`etherpad.deletion-token-shown.${state.padId}`, '1')
+  localStorage.setItem(scopedStorageKey(`etherpad.deletion-token-shown.${state.padId}`), '1')
   setHidden($('#deletion-token-modal'), true)
 })
 
@@ -2680,7 +2917,7 @@ $('#confirm-delete-pad').addEventListener('click', async () => {
     setHidden(homePanel, false)
     uiLanguage.use(readUserSettings().lang)
     renderRecentPads()
-    history.replaceState(null, '', '/')
+    history.replaceState(null, '', desktopPadPath('/'))
   } catch (error) { $('#delete-pad-error').textContent = error.message }
 })
 
@@ -2727,10 +2964,14 @@ $('#chat-form').addEventListener('submit', async (event) => {
   }
 })
 
-$('#open-second-window').addEventListener('click', async () => {
+const openSecondWindow = $('#open-second-window')
+if (sharedServer && !remoteServer) setHidden(openSecondWindow, true)
+openSecondWindow.addEventListener('click', async () => {
   try {
     const {open} = await import('acde:open')
-    await open('etherpad', {kind: 'open-pad', padId: state.padId, readOnlyId: state.readOnlyId}, {newWindow: true})
+    const readOnlyId = state.readOnlyId
+    const sharedLink = remoteServer ? sharedLinkUrl(readOnlyId ? readOnlyPadPath(readOnlyId) : `/#pad=${encodeURIComponent(state.padId)}`, readOnlyId) : null
+    await open('etherpad', {kind: 'open-pad', padId: state.padId, readOnlyId, sharedLink}, {newWindow: true})
   } catch (error) {
     setSyncStatus('error', '请在 Dopame OS 桌面打开第二个窗口。')
     console.warn('Could not open another Etherpad window:', error.message)
@@ -2741,7 +2982,7 @@ $('#open-second-window').addEventListener('click', async () => {
 
 function recentPads() {
   try {
-    const saved = JSON.parse(localStorage.getItem('etherpad.recent') || '[]')
+    const saved = JSON.parse(localStorage.getItem(scopedStorageKey('etherpad.recent')) || '[]')
     return Array.isArray(saved) ? saved.filter((name) => typeof name === 'string') : []
   } catch {
     return []
@@ -2750,7 +2991,7 @@ function recentPads() {
 
 function rememberPad(padId) {
   const previous = recentPads().filter((name) => name !== padId)
-  localStorage.setItem('etherpad.recent', JSON.stringify([padId, ...previous].slice(0, 8)))
+  localStorage.setItem(scopedStorageKey('etherpad.recent'), JSON.stringify([padId, ...previous].slice(0, 8)))
 }
 
 function renderRecentPads() {
@@ -2785,11 +3026,12 @@ function setSyncStatus(status, message, ...values) {
   syncStatus.classList.toggle('is-error', status === 'error')
 }
 
-import('acde:window').then(({window: self}) => {
+if (location.origin === desktopOrigin) import('acde:window').then(({window: self}) => {
   windowApi = self
   self.on('request', (request) => {
     if (request?.kind === 'open-pad' && typeof request.padId === 'string') {
-      openPad(request.padId, {readOnlyId: request.readOnlyId || null}).catch(showPadError)
+      const pending = request.sharedLink ? openSharedPad(request.sharedLink) : openPad(request.padId, {readOnlyId: request.readOnlyId || null})
+      pending.catch(showPadError)
     }
   })
   self.on('beforeclose', async () => {
@@ -2808,11 +3050,13 @@ const embeddedPad = document.body.dataset.padId
 const initialPad = initialPath.get('pad') || embeddedPad
 const initialReadOnlyId = initialPath.get('readonly') || document.body.dataset.readOnlyId || null
 if (initialPad) {
-  openPad(initialPad, {readOnlyId: initialReadOnlyId})
+  openPad(initialPad, {readOnlyId: initialReadOnlyId, editKey: initialPath.get('edit')})
     .then(() => {
       if (initialPath.get('view') === 'timeslider') {
         void openTimeslider(sharedRevision(initialPath), {pushHistory: false}).catch(showPadError)
       }
     })
     .catch(showPadError)
+} else if (remoteServer && initialReadOnlyId) {
+  openSharedPad(`${remoteServer}${readOnlyPadPath(initialReadOnlyId)}${location.hash}`).catch(showPadError)
 }

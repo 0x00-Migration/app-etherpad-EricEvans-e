@@ -6,6 +6,7 @@ const path = require('node:path')
 const fs = require('node:fs')
 const makePatch = require('./changeset.cjs')
 const createPadUpdateSignal = require('./pad-update-signal.cjs')
+const {createSharedAccess} = require('./shared-access.cjs')
 const docxMimeType = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
 
 
@@ -29,6 +30,9 @@ module.exports = (app, settings) => {
   const authors = coreRequire('./node/db/AuthorManager.ts')
   const deletionTokens = coreRequire('./node/db/PadDeletionManager.ts')
   const readOnlyManager = coreRequire('./node/db/ReadOnlyManager.ts').default
+  const sharedAccess = process.env.DOPAME_ETHERPAD_SHARED === '1'
+    ? createSharedAccess({db: coreRequire('./node/db/DB.ts'), pads, readOnlyManager})
+    : null
   const serverSettings = coreRequire('./node/utils/Settings')
   const exportHtml = coreRequire('./node/utils/ExportHtml.ts')
   const exportTxt = coreRequire('./node/utils/ExportTxt.ts')
@@ -196,8 +200,26 @@ module.exports = (app, settings) => {
     type: docxMimeType,
     limit: serverSettings.importMaxFileSize,
   }))
+  if (sharedAccess) app.use('/dopame/api', async (req, res, next) => {
+    const mapper = sharedAccess.authorMapper(req.get('X-Etherpad-Session'))
+    if (!mapper) return res.status(401).json({error: 'An Etherpad author session is required'})
+    const padId = /^\/pads\/([A-Za-z0-9_-]{1,64})(?:\/|$)/.exec(req.path)?.[1]
+    const isCreate = req.method === 'POST' && req.path === '/pads'
+    const isReadOnlyLookup = req.method === 'GET' && /^\/read-only\/r\.[A-Za-z0-9]+$/.test(req.path)
+    if (!padId && !isCreate && !isReadOnlyLookup) return res.sendStatus(404)
+    const isArchiveCreation = req.method === 'POST' && req.path === `/pads/${padId}/archive`
+    if (padId && !isArchiveCreation && !await sharedAccess.canAccess(padId, req.method, {
+      editKey: req.get('X-Etherpad-Edit-Key'), readOnlyId: req.get('X-Etherpad-Read-Only'),
+    })) return res.status(403).json({error: 'A valid Pad share link is required for this action'})
+
+    req.etherpadMapper = mapper
+    req.headers['x-etherpad-mapper'] = mapper
+    if (req.is('application/json') && req.body && typeof req.body === 'object') req.body.mapper = mapper
+    next()
+  })
   const uiRoot = process.env.DOPAME_APP_WEB
-  const homeHtml = fs.readFileSync(path.join(uiRoot, 'index.html'), 'utf8')
+  const sourceHtml = fs.readFileSync(path.join(uiRoot, 'index.html'), 'utf8')
+  const homeHtml = sharedAccess ? sourceHtml.replace('<html ', '<html data-shared-etherpad="true" ') : sourceHtml
   const appScript = fs.readFileSync(path.join(uiRoot, 'app.js'), 'utf8')
   const appStyle = fs.readFileSync(path.join(uiRoot, 'app.css'), 'utf8')
   const etherpadIconsWoff2 = fs.readFileSync(path.join(uiRoot, 'etherpad-icons.woff2'))
@@ -222,12 +244,19 @@ module.exports = (app, settings) => {
     if (!validPadId(padId)) throw new Error('Pad 名称仅支持 1–64 位字母、数字、下划线和连字符')
     const authorId = await authorFor(req.body)
     const result = await writePad(padId, async () => {
-      if (await pads.doesPadExist(padId)) return {created: false, deletionToken: null}
+      if (await pads.doesPadExist(padId)) {
+        if (!sharedAccess) return {created: false, deletionToken: null}
+        const pad = await pads.getPad(padId)
+        if (await pad.getRevisionAuthor(0) !== authorId) throw new Error('Open this Pad using its share link')
+        const editKey = await sharedAccess.existingEditKey(padId) || await sharedAccess.issueEditKey(padId)
+        return {created: false, deletionToken: null, editKey}
+      }
       const {deletionToken} = await api.createPad(padId, '', authorId)
-      return {created: true, deletionToken}
+      const editKey = await sharedAccess?.issueEditKey(padId)
+      return {created: true, deletionToken, editKey}
     })
     const snapshotValue = await snapshot(padId)
-    res.status(result.created ? 201 : 200).json({...snapshotValue, deletionToken: result.deletionToken})
+    res.status(result.created ? 201 : 200).json({...snapshotValue, deletionToken: result.deletionToken, editKey: result.editKey})
   })
 
   route(app, 'get', '/dopame/api/pads/:padId/access', async (req, res) => {
@@ -593,8 +622,8 @@ module.exports = (app, settings) => {
   route(app, 'get', '/dopame/api/pads/:padId/settings', async (req, res) => {
     if (!validPadId(req.params.padId)) throw new Error('Invalid pad name')
     const pad = await pads.getPad(req.params.padId)
-    const authorId = typeof req.query.mapper === 'string'
-      ? await authorFor({mapper: req.query.mapper, name: req.query.name}) : null
+    const mapper = req.etherpadMapper || req.query.mapper
+    const authorId = typeof mapper === 'string' ? await authorFor({mapper, name: req.query.name}) : null
     const firstAuthor = await pad.getRevisionAuthor(0)
     const options = pad.getPadSettings()
     res.json({
@@ -635,7 +664,7 @@ module.exports = (app, settings) => {
 
   route(app, 'get', '/dopame/api/pads/:padId/authors', async (req, res) => {
     if (!validPadId(req.params.padId)) throw new Error('Invalid Pad name')
-    const mapper = req.query.mapper
+    const mapper = req.etherpadMapper || req.query.mapper
     if (typeof mapper !== 'string' || mapper.length < 8 || mapper.length > 160) throw new Error('A valid author mapper is required')
     const pad = await pads.getPad(req.params.padId)
     const [selfId, colorPalette, colors] = await Promise.all([
@@ -741,7 +770,8 @@ module.exports = (app, settings) => {
       const deletionToken = serverSettings.requireAuthentication || serverSettings.allowPadDeletionByAllUsers
         ? null
         : await deletionTokens.createDeletionTokenIfAbsent(padId)
-      return {padId, deletionToken}
+      const editKey = await sharedAccess?.issueEditKey(padId)
+      return {padId, deletionToken, editKey}
     })
     if (result.conflict) return res.status(409).json({error: 'A Pad with this name already exists'})
     res.status(201).json(result)

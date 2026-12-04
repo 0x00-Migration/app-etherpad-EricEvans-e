@@ -16,15 +16,27 @@
 
 普通编辑保存保留用户输入的空格，完整 HTML 文件导入继续使用上游的空白处理。编辑器和 Timeslider 用 `white-space: pre-wrap` 显示普通空格及连续空格。HTML 文件导出仍由上游处理空白，TXT 导出保留正文中的普通空格和换行。
 
+首页名称框保持原生输入控件，Dopame 内用鼠标位置设置光标和选区。正文使用一像素光标标记，停顿后闪烁，输入或移动时立即亮起。失焦及有选区时隐藏，系统启用减弱动态效果时保持常亮。文档标题和保存状态分别与稿纸的左右边缘对齐。
+
+用户设置存于应用本地。Pad 设置从服务读取，定时请求使用当前作者身份。界面先响应切换，后端依次保存字段变更，同一窗口在请求未完成时合并后续变更。队列处理完后才用保存结果回填表单。不同窗口修改不同字段时，Etherpad 合并各自提交的变更。
+
 打开 Pad 时，界面按 `chatHead` 分开加载历史消息和订阅新消息。`GET /dopame/api/pads/:padId/chat?before=…&limit=…` 初次读取最近 100 条，之后向前按 20 条一页翻阅。游标沿用 Etherpad 的消息索引，跳过缺失的旧记录。发消息时，Etherpad 的 `ChatMessage.customMetadata` 记录发送窗口，会话身份相同的两个窗口也能分别显示未读。向聊天顶部插入旧记录时，界面按列表高度变化维持阅读位置。收到新消息时，只在列表接近底部的情况下跟随到底部。
 
 ## 后端与多个窗口
 
-`acde.config.jsonc` 允许同时打开多个应用窗口，每个窗口可能有自己的后端进程。Linux 后端启动时检查 `ACDE_APP_DATA`。如果它位于 `tmpfs`，就使用 `fs` 能力提供的持久私有目录 `$XDG_DATA_HOME/acde/files/etherpad/backend/`，并让网关及 worker 使用同一目录。已创建的私有数据目录会继续使用，便于日后镜像恢复默认挂载时仍能打开已有 Pad。较早镜像已持久化的 `ACDE_APP_DATA` 可以原地使用。
+`acde.config.jsonc` 允许同时打开多个应用窗口，每个窗口可能有自己的后端进程。Linux 后端启动时检查 `ACDE_APP_DATA`。如果它位于 `tmpfs` 且 `fs` 能力提供的应用私有目录可持久化，网关和 worker 就使用该私有目录下的 `backend/`。它位于 `$XDG_DATA_HOME/acde/files/etherpad/backend/`，默认是 `~/.local/share/acde/files/etherpad/backend/`。一旦创建，该目录在后续启动时优先使用。较早镜像已持久化的 `ACDE_APP_DATA` 可以原地使用。
 
 同一数据目录下的后端通过 `service/ep.sock` 共用 Etherpad worker。`backend/shared-server.js` 使用 `owner.lock` 上的 `flock`，确保同一时间只有一个 worker 打开 RustyDB。持有服务的窗口关闭后，仍打开的窗口可以接管并启动 worker。应用数据目录还保存数据库、设置、凭据、插件状态、缓存和解包后的 Etherpad 运行时。
 
 Windows 独立预览使用内嵌后端，可用于单窗口检查。完整的多窗口验收需要 Dopame OS 桌面。
+
+### 跨设备共享服务
+
+`bun run serve:shared` 在 `ETHERPAD_SHARED_DATA` 指定的目录启动 Etherpad，共享服务提供迁移界面和 `/dopame/api/`，用同一份数据库处理各设备的请求。`GET /dopame/shared` 用于识别服务，`GET /health` 用于检查运行状态。Dopame 客户端从分享链接识别服务器地址，继续使用本地安装的界面，正文、聊天、历史和导出请求发给共享服务。普通浏览器从共享服务加载同一界面。[部署与验收](../README.md#在不同设备上编辑同一个-pad)
+
+客户端为每个服务保存独立的随机作者凭据。服务对凭据取哈希后映射到 Etherpad 作者，参与者列表使用映射后的标识。编辑链接携带 Pad 的随机编辑密钥，只读链接携带 Etherpad 的只读 ID。服务在读取和写入时验证这些凭据，只读链接只能读取。编辑密钥与 Pad 一起保存在共享数据库。连接服务的历史记录按服务器地址存储。
+
+2026-12-04，在两台独立的 Dopame 20261203 虚拟机上使用 acdev 1.2.3 复测。A 创建 Pad，B 通过 A 的分享链接打开，双向编辑、聊天、历史和导出均通过。两端使用各自的作者身份，B 使用只读链接时，服务拒绝写入。A 关闭后 B 能继续保存，重启共享服务后可用原链接打开并读到 B 保存的正文。另用 Chromium 验证编辑链接和只读链接。共享服务运行于宿主机，两台虚拟机通过本地测试网络访问同一个地址。异地 HTTPS 部署尚待实测。
 
 ## 构建和安装包
 
@@ -32,13 +44,13 @@ Windows 独立预览使用内嵌后端，可用于单窗口检查。完整的多
 
 构建时用 esbuild 处理应用 CSS 并内联到生成页。应用启动后挂载这份样式。编辑器从 DOM 结构计算行号，历史页从修订的纯文本计算行号。两处都避免在更新正文时同步读取布局。作者颜色从 Etherpad 生成的 CSS 规则提取，应用到每段带作者标记的正文。历史接口按请求还原单个修订，读取该修订对应的作者和时间。
 
-历史页从随包的 Etherpad 静态资源读取字体。字体、行号和内容跟随可在回放设置中调整，播放速度位于回放工具栏。固定档位为 100、200、500 和 1000 毫秒每条，也可按修订时间间隔回放（每条等待 80–1500 毫秒）。每条修订完成加载后开始计时，调速时按当前修订已显示的时间重新计算等待。开启跟随时，当某一修订改动的文本行超出当前可见范围，正文滚动到该行，标题和播放控制仍留在窗口顶部。历史页复用实时 Pad 的用户与 Pad 设置面板和分享面板。分享链接附带当前修订。只读链接通过 `/read-only/:readOnlyId` 打开，返回时回到只读正文。
+正文和历史页使用随包字体。Playfair Display 及其许可证随界面资源分发。字体、行号和内容跟随可在回放设置中调整，播放速度位于回放工具栏。固定档位为 100、200、500 和 1000 毫秒每条，也可按修订时间间隔回放（每条等待 80–1500 毫秒）。每条修订完成加载后开始计时，调速时按当前修订已显示的时间重新计算等待。开启跟随时，当某一修订改动的文本行超出当前可见范围，正文滚动到该行，标题和播放控制仍留在窗口顶部。历史页复用实时 Pad 的用户与 Pad 设置面板和分享面板。分享链接附带当前修订。只读链接通过 `/read-only/:readOnlyId` 打开，返回时回到只读正文。[Playfair Display 字体来源](../assets/editor-fonts/README.md)
 
 实时正文和历史修订都使用 Etherpad 的 HTML 和 TXT 文档导出器。HTML 带文档声明、UTF-8 编码与标题。TXT 导出将列表层级转成缩进和列表标记。
 
 应用调用 Etherpad 原生归档导入器和导出器读写 `.etherpad` 文件。归档导入必须使用尚未存在的 Pad 名称。上游导入器先验证归档记录，再写入正文、修订、聊天和作者记录。历史归档截至所选修订，使用上游的聊天时间界限，并过滤较晚的修订书签。
 
-实时 Pad 和 Timeslider 使用 Etherpad 的进程内转换器生成 PDF 和 DOCX，界面以二进制写入系统文件选择器。DOCX 导入复用上游的 Mammoth 转换器，解析后写入现有 Pad 修订。Dopame VM 已验证 DOCX 保存和导回，以及历史 PDF 只包含所选修订的文字。
+实时 Pad 和 Timeslider 使用 Etherpad 的进程内转换器生成 PDF 和 DOCX。Dopame 使用系统文件选择器保存导出文件，缺少系统保存接口的浏览器使用标准下载。DOCX 导入复用上游的 Mammoth 转换器，解析后写入现有 Pad 修订。Dopame VM 已验证 DOCX 保存和导回，以及历史 PDF 只包含所选修订的文字。
 
 PDF 遇到使用标准字体的中文片段时，嵌入随运行包分发的 Noto Sans SC 普通或粗体字形。斜体保留倾斜样式，英文字段继续使用上游字体。构建测试核对字体和 SIL Open Font License，导出测试检查嵌入字体及 Unicode 映射。[字体来源和许可证](../assets/pdf-fonts/README.md)
 
@@ -52,9 +64,11 @@ PDF 遇到使用标准字体的中文片段时，嵌入随运行包分发的 Not
 
 ## 自动化和实机验证
 
-GitHub Actions 使用 Ubuntu 24.04、Node.js 24、Bun 1.4.5 和 acdev 1.2.3。CI 从固定在该版本 release commit 的官方安装脚本安装 CLI 与运行时，安装 `zstd` 解包运行时，然后运行 8 项 Node.js 打包、数据和更新通知测试、`acdev check --platform linux`、`acdev build` 及 `tests/etherpad.e2e.ts`。
+GitHub Actions 使用 Ubuntu 24.04、Node.js 24、Bun 1.4.5 和 acdev 1.2.3。CI 使用固定在发布提交 `a232e29` 的官方安装脚本安装 CLI 与运行时，用 `zstd` 解包运行时，然后运行 Node.js 打包、数据、更新通知和共享访问控制测试、`acdev check --platform linux`、`acdev build` 及 `tests/etherpad.e2e.ts`。界面回归另覆盖首页鼠标拖选、正文光标闪烁、标题对齐和快速切换 Pad 设置。
 
-acdev 1.2.3 发布包和官方 SHA-256 已核对。2026-12-03 至 2026-12-04 在 Linux x86-64 上以该版本通过 `acdev check --platform linux`、`acdev build`、8 项 Node.js 打包与数据测试及 11 项 E2E。CI 安装脚本固定到 acdev 仓库 release commit `a232e29`。WSL 无法连接官方下载站时，可先在 Windows 下载 CLI、运行时和辅助归档，逐项核对 `SHA256SUMS`，再用同一安装脚本和 `ACDEV_DIST=file://…` 安装。GitHub Actions 在 `db55c94` 上使用 acdev 1.2.3 完成构建及全部 19 项测试。该提交让光标测试等到绘制位置与 DOM 选区一致再断言。[CI 运行](https://github.com/0x00-Migration/app-etherpad-EricEvans-e/actions/runs/47297219711)
+2026-12-04，存储修复提交 `a5a3587` 在本地 Linux x86-64 和 GitHub Actions 上均通过检查、构建、9 项 Node.js 测试和 11 项单窗口 E2E。新增的数据目录测试覆盖并发启动和复用原有持久数据目录。[CI 与安装包](https://github.com/0x00-Migration/app-etherpad-EricEvans-e/actions/runs/47309672962)
+
+跨设备版本的本地验证通过 11 项 Node.js 测试和 13 项单窗口 E2E。另在 Chromium 实测用户设置、Pad 设置及独立参与者的强制设置，检查 1200、720 和 480 像素视口中的标题对齐、面板边界和单双列切换。实时 Pad 和历史修订分别下载 HTML、TXT、PDF、DOCX 和 `.etherpad`，读回确认各文件包含所选版本的中英文正文。文件测试覆盖标准浏览器下载路径，Dopame 继续使用系统保存对话框。[各项操作](user-guide.md)
 
 自动化界面测试覆盖生成首页的内联样式、新建 Pad、编辑器首字符与保存重试、可见插入光标、点击定位、拖动文字选区、加粗和列表格式、左右与上下方向键、行尾换行后继续输入、撤销重做、行号、聊天折叠、保存修订、历史预览作者着色、时间滑块拖动与播放、慢速修订请求下不跳过版本、返回实时 Pad、HTML 和纯文本导出、Settings、固定聊天偏好重开后恢复、聊天与参与者合并布局、只读 Share、五次远端修订通知、远端聊天通知、更新轮询瞬时失败后的连接状态恢复，以及同一基础修订上的并发编辑。远端修订和聊天都要求在 400 毫秒内显示，并检查两份并发编辑都保留。单窗口自动化不替代 Dopame 桌面的双窗口实机验收。
 
@@ -74,7 +88,7 @@ acdev 1.2.3 发布包和官方 SHA-256 已核对。2026-12-03 至 2026-12-04 在
 - 用鼠标把时间滑块从末端拖到开头并看到首个修订。另测键盘定位、顺序播放、暂停和续播、从每修订 1000 毫秒切换到 200 毫秒，以及重开历史页后保留速度。
 - 返回实时 Pad，通过系统保存对话框导出 HTML 和 TXT。读回文件确认正文完整，HTML 保留加粗和列表标记。
 - 修复前，同一 Pad 在原窗口可读，但第二个窗口及关闭后重开的窗口返回 HTTP 400。两个后端的 `ACDE_APP_DATA` 字符串相同，实际分别位于各自的 `tmpfs`，因此各自启动 Etherpad worker。[Dopame 后端数据目录约定](https://docs.dopame.ai/guide/backend.md)
-- 修复后，在同一 ISO 上重装应用包。验证两个窗口打开同一个 Pad、双向编辑和收发聊天、拖动及播放历史、从系统保存对话框导出 HTML 与 TXT。关闭首个窗口后另一窗接管并继续编辑，关闭全部窗口后重新打开同一 Pad，正文和聊天记录均恢复。Linux 的 9 项 Node.js 测试和 11 项单窗口 E2E 通过，其中目录选择测试覆盖并发启动和保留原有持久目录。[Dopame 应用私有目录](https://docs.dopame.ai/guide/files.md)
+- 修复后，在同一 ISO 上重装 `a5a3587` 源码的本地 Linux 构建。验证两个窗口打开同一个 Pad、双向编辑和收发聊天、拖动及播放历史、从系统保存对话框导出 HTML 与 TXT。关闭首个窗口后另一窗接管并继续编辑，关闭全部窗口后重新打开同一 Pad，正文和聊天记录均恢复。[Dopame 应用私有目录](https://docs.dopame.ai/guide/files.md)
 
 ### 早期开发镜像
 
