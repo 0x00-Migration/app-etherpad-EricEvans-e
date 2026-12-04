@@ -694,10 +694,26 @@ test('shows the insertion point and edits at the clicked position', async ({app}
   await expect(editor).toHaveText('ABXCD')
   await expect(window.locator('#sync-status')).toHaveAttribute('data-state', 'ready')
   await expect(caret).toBeVisible()
-  const caretX = () => caret.evaluate((element) => element.getBoundingClientRect().left)
-  const before = await caretX()
+  const caretAlignment = () => editor.evaluate((area) => {
+    const selection = getSelection()!
+    const range = document.createRange()
+    range.setStart(selection.focusNode!, selection.focusOffset)
+    range.collapse(true)
+    return {
+      drawn: document.querySelector('#editor-caret')!.getBoundingClientRect().left,
+      selection: range.getBoundingClientRect().left,
+    }
+  })
+  await expect.poll(async () => {
+    const {drawn, selection} = await caretAlignment()
+    return Math.abs(drawn - selection)
+  }).toBeLessThan(3)
+  const before = (await caretAlignment()).drawn
   await window.keyboard.press('ArrowLeft')
-  await expect.poll(caretX).toBeLessThan(before)
+  await expect.poll(async () => {
+    const {drawn, selection} = await caretAlignment()
+    return Math.abs(drawn - selection) < 3 && drawn < before
+  }).toBe(true)
   await window.keyboard.press('Shift+ArrowLeft')
   await expect(caret).toBeHidden()
   await window.keyboard.press('End')
