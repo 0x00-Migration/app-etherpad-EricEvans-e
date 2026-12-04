@@ -1027,6 +1027,11 @@ test('keeps the insertion point on the intended blank line', async ({app}) => {
   await window.mouse.click(first.end.x, first.end.y)
   await expect(caret).toBeVisible()
   const firstTop = await caretTop()
+  await editor.evaluate((area, {x, y}) => {
+    // Some Dopame sessions count a rapid click on a different row as a double click.
+    area.dispatchEvent(new MouseEvent('click', {bubbles: true, detail: 2, clientX: x, clientY: y}))
+  }, {x: first.start.x + 12, y: first.start.y + first.height})
+  await expectBlankLine(2, firstTop)
   await window.mouse.click(first.start.x + 12, first.start.y + 2 * first.height)
   await expectBlankLine(3, firstTop)
   await window.keyboard.press('Home')

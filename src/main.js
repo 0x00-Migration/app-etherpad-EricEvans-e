@@ -1646,6 +1646,7 @@ function moveEditorCaretWithKey(event) {
 
 let mouseSelection = null
 let draggedSelection = false
+let lastEditorClick = null
 
 editor.addEventListener('pointerdown', (event) => {
   mouseSelection = null
@@ -1738,9 +1739,15 @@ editor.addEventListener('blur', () => {
   editorCaret.hidden = true
   verticalCaretGoal = null
   mouseSelection = null
+  lastEditorClick = null
 })
 editor.addEventListener('click', (event) => {
-  if (editor.isContentEditable && event.detail <= 1 && !draggedSelection) {
+  // Keep the native word selection for a double-click in place. Some Dopame
+  // sessions also increment the click count across separate document rows.
+  const repeatedClick = event.detail > 1 && lastEditorClick &&
+    Math.hypot(event.clientX - lastEditorClick.x, event.clientY - lastEditorClick.y) <= 4
+  lastEditorClick = {x: event.clientX, y: event.clientY}
+  if (editor.isContentEditable && !repeatedClick && !draggedSelection) {
     const point = editorPointFromScreen(event.clientX, event.clientY)
     const selection = getSelection()
     if (point && event.shiftKey && editor.contains(selection.anchorNode)) {
