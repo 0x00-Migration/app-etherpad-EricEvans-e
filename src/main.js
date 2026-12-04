@@ -131,7 +131,6 @@ const state = {
   undoGroupAt: 0,
   undoGroupKind: '',
   timer: null,
-  timesliderPlaybackTimer: null,
   timesliderPlayback: null,
   updatesController: null,
   presenceTimer: null,
@@ -1045,6 +1044,7 @@ editor.addEventListener('keydown', (event) => {
     if (event.key !== 'Tab') event.preventDefault()
     return
   }
+  if (moveEditorCaretWithKey(event)) return
   if (event.key === 'Enter' && !event.ctrlKey && !event.metaKey && !event.altKey) {
     event.preventDefault()
     insertEditorBreak(event.shiftKey)
@@ -1140,13 +1140,7 @@ function replaceEditor(html) {
       if (selected.collapsed) {
         const rows = editorRows()
         const [row] = selectedEditorRows(rows, selected)
-        const block = row?.item || row?.block
-        if (block?.contains(selected.startContainer)) {
-          const prefix = document.createRange()
-          prefix.selectNodeContents(block)
-          prefix.setEnd(selected.startContainer, selected.startOffset)
-          if (prefix.toString().length === 0) rowStart = rows.indexOf(row)
-        }
+        if (row && rowOffsetAt(row, selected.startContainer, selected.startOffset) === 0) rowStart = rows.indexOf(row)
       }
     }
   }
@@ -1165,7 +1159,12 @@ function replaceEditor(html) {
         return length + nodes.reduce((count, node) => count + node.textContent.length, 0)
       }, 0)
       if (offsets.textStart === prefix) {
-        placeCaretAtRowBoundary(row)
+        const point = rowPointAt(row, 0)
+        const range = document.createRange()
+        range.setStart(point.node, point.offset)
+        range.collapse(true)
+        selectRange(range)
+        scheduleEditorCaret()
         return
       }
     }
@@ -1211,8 +1210,340 @@ function ensureEditorCaret() {
   selectRange(range)
 }
 
-editor.addEventListener('focus', ensureEditorCaret)
-editor.addEventListener('click', ensureEditorCaret)
+const editorCaret = $('#editor-caret')
+const editorLayout = editor.parentElement
+let caretFrame = null
+let verticalCaretGoal = null
+const caretCharacters = new Intl.Segmenter(undefined, {granularity: 'grapheme'})
+
+function caretText(node) {
+  if (node.nodeType === Node.TEXT_NODE) return node.data
+  if (node.nodeName === 'BR') return '\n'
+  return [...node.childNodes].map(caretText).join('')
+}
+
+function caretRowText(row) {
+  // A row's final BR terminates the line, including an empty editing placeholder.
+  const nodes = row.nodes.at(-1)?.nodeName === 'BR' ? row.nodes.slice(0, -1) : row.nodes
+  return nodes.map(caretText).join('')
+}
+
+function rowOffsetAt(row, container, offset) {
+  if (!row.nodes.length) return 0
+  const prefix = document.createRange()
+  prefix.setStartBefore(row.nodes[0])
+  prefix.setEnd(container, offset)
+  return caretText(prefix.cloneContents()).length
+}
+
+function rowPointAt(row, position) {
+  let offset = position
+  let end = {node: row.caretContainer || row.item || row.block || editor, offset: row.startOffset ?? 0}
+  function locate(node) {
+    if (node.nodeType === Node.TEXT_NODE) {
+      if (!node.length) return
+      end = {node, offset: node.length}
+      if (offset <= node.length) return {node, offset}
+      offset -= node.length
+      return
+    }
+    if (node.nodeName === 'BR') {
+      const parent = node.parentNode
+      const index = [...parent.childNodes].indexOf(node)
+      if (offset === 0) return {node: parent, offset: index}
+      end = {node: parent, offset: index + 1}
+      offset--
+      return
+    }
+    for (const child of node.childNodes) {
+      const point = locate(child)
+      if (point) return point
+    }
+  }
+  for (const node of row.nodes) {
+    const point = locate(node)
+    if (point) return point
+  }
+  return end
+}
+
+function editorCaretLocation(container, offset, rows) {
+  const range = document.createRange()
+  range.setStart(container, offset)
+  range.collapse(true)
+  const row = selectedEditorRows(rows, range)[0] || rows[rows.length - 1]
+  return {row, index: rows.indexOf(row), offset: Math.min(rowOffsetAt(row, container, offset), caretRowText(row).length)}
+}
+
+function textEdgeRect(node, end) {
+  if (!node) return null
+  const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT)
+  let text = node.nodeType === Node.TEXT_NODE ? node : walker.nextNode()
+  let edge = null
+  while (text) {
+    if (text.length) {
+      edge = text
+      if (!end) break
+    }
+    text = walker.nextNode()
+  }
+  return edge && editorPointRect(edge, end ? edge.length : 0)
+}
+
+function editorPointRect(node, offset) {
+  const range = document.createRange()
+  range.setStart(node, offset)
+  range.collapse(true)
+  return range.getBoundingClientRect()
+}
+
+function blankEditorRowRect(row) {
+  const container = row.caretContainer || editor
+  const bounds = container.getBoundingClientRect()
+  const style = getComputedStyle(container)
+  const height = parseFloat(style.lineHeight) || parseFloat(getComputedStyle(editor).lineHeight)
+  const rtl = style.direction === 'rtl'
+  const left = rtl
+    ? bounds.right - container.clientLeft - parseFloat(style.paddingRight)
+    : bounds.left + container.clientLeft + parseFloat(style.paddingLeft)
+  let top = bounds.top + container.clientTop + parseFloat(style.paddingTop)
+  let breaks = 0
+  // Anchor to rendered text so soft wrapping above an empty line is included.
+  for (let index = (row.startOffset ?? 0) - 1; index >= 0; index--) {
+    const previous = container.childNodes[index]
+    if (previous.nodeName === 'BR') {
+      breaks++
+    } else if (lineBlocks.has(previous.nodeName) || listTag(previous)) {
+      top = previous.getBoundingClientRect().bottom
+      break
+    } else {
+      const rect = textEdgeRect(previous, true)
+      if (rect?.height) {
+        top = rect.top
+        break
+      }
+    }
+  }
+  return {left, top: top + breaks * height, height}
+}
+
+function editorPointFromScreen(x, y, rows) {
+  const hit = document.caretPositionFromPoint?.(x, y)
+  const point = hit && editor.contains(hit.offsetNode) ? {node: hit.offsetNode, offset: hit.offset} : null
+  let onHitLine = false
+  if (point?.node.nodeType === Node.TEXT_NODE && point.node.length) {
+    const rect = editorPointRect(point.node, point.offset)
+    onHitLine = y >= rect.top && y < rect.bottom
+    // Leading spaces after a BR can be reported on the preceding visual line.
+    if (onHitLine && !/^\s/.test(point.node.data)) return point
+  }
+  rows ??= editorRows()
+  // Dopame can hit the next text node when the pointer is beyond a line's last glyph.
+  // Resolve the real boundary on the visual line under the pointer.
+  const rtl = getComputedStyle(editor).direction === 'rtl'
+  const lineEndTolerance = parseFloat(getComputedStyle(editor).fontSize) * .8
+  const isOnLine = (rect) => rect.height > 0 && y >= rect.top && y < rect.top + rect.height
+  for (const row of rows) {
+    if (row.nodes.every((node) => !node.textContent)) {
+      if (isOnLine(blankEditorRowRect(row))) return rowPointAt(row, 0)
+      continue
+    }
+    const end = rowPointAt(row, caretRowText(row).length)
+    const endRect = editorPointRect(end.node, end.offset)
+    if (isOnLine(endRect) && (rtl ? x <= endRect.right + lineEndTolerance : x >= endRect.left - lineEndTolerance)) return end
+    if (onHitLine && row.nodes.some((node) => node.contains(point.node))) return point
+    const start = rowPointAt(row, 0)
+    const startRect = editorPointRect(start.node, start.offset)
+    if (isOnLine(startRect) && (rtl ? x >= startRect.left - 1 : x <= startRect.right + 1)) return start
+  }
+  return point
+}
+
+function verticalCaretPoint(selection, rows, current, direction) {
+  const range = document.createRange()
+  range.setStart(selection.focusNode, selection.focusOffset)
+  range.collapse(true)
+  const rect = editorCaretRect(range)
+  const lineHeight = parseFloat(getComputedStyle(editor).lineHeight)
+  verticalCaretGoal ??= {x: rect.left, offset: current.offset}
+  const adjacentRow = rows[current.index + direction]
+  if (adjacentRow && !caretRowText(adjacentRow)) {
+    const adjacentRect = blankEditorRowRect(adjacentRow)
+    if (Math.abs(adjacentRect.top - rect.top - direction * lineHeight) < lineHeight / 2) {
+      return rowPointAt(adjacentRow, 0)
+    }
+  }
+  const candidate = editorPointFromScreen(verticalCaretGoal.x, rect.top + rect.height / 2 + direction * lineHeight, rows)
+  if (candidate) {
+    range.setStart(candidate.node, candidate.offset)
+    range.collapse(true)
+    const distance = direction * (editorCaretRect(range).top - rect.top)
+    if (distance > lineHeight / 2 && distance < lineHeight * 1.5) return candidate
+  }
+
+  if (!adjacentRow) return null
+  const text = caretRowText(adjacentRow)
+  const offset = caretCharacters.segment(text).containing(verticalCaretGoal.offset)?.index ?? text.length
+  return rowPointAt(adjacentRow, offset)
+}
+
+function moveEditorCaretWithKey(event) {
+  const vertical = event.key === 'ArrowUp' || event.key === 'ArrowDown'
+  if (!vertical) verticalCaretGoal = null
+  if (event.ctrlKey || event.metaKey || event.altKey) return false
+  const key = event.key
+  if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(key)) return false
+  const selection = getSelection()
+  if (!selection.rangeCount || !editor.contains(selection.focusNode)) return false
+
+  const horizontal = key === 'ArrowLeft' || key === 'ArrowRight'
+  const rtl = editor.dir === 'rtl'
+  const forward = horizontal ? (key === 'ArrowRight') !== rtl : key === 'ArrowDown' || key === 'End'
+  if (horizontal && !selection.isCollapsed && !event.shiftKey) {
+    const range = selection.getRangeAt(0).cloneRange()
+    range.collapse(!forward)
+    selectRange(range)
+    event.preventDefault()
+    return true
+  }
+
+  const rows = editorRows()
+  const current = editorCaretLocation(selection.focusNode, selection.focusOffset, rows)
+  let {row, offset} = current
+  let point
+  if (horizontal) {
+    const text = caretRowText(row)
+    const character = caretCharacters.segment(text).containing(forward ? offset : offset - 1)
+    if (character) {
+      offset = character.index + (forward ? character.segment.length : 0)
+    } else {
+      row = rows[current.index + (forward ? 1 : -1)]
+      if (!row) return false
+      offset = forward ? 0 : caretRowText(row).length
+    }
+  } else if (key === 'Home' || key === 'End') {
+    offset = forward ? caretRowText(row).length : 0
+  } else {
+    point = verticalCaretPoint(selection, rows, current, forward ? 1 : -1)
+  }
+
+  event.preventDefault()
+  if (vertical && !point) return true
+  point ??= rowPointAt(row, offset)
+  if (event.shiftKey) selection.setBaseAndExtent(selection.anchorNode, selection.anchorOffset, point.node, point.offset)
+  else selection.collapse(point.node, point.offset)
+  rememberSelection()
+  scheduleEditorCaret()
+  return true
+}
+
+let mouseSelection = null
+let draggedSelection = false
+
+editor.addEventListener('pointerdown', (event) => {
+  mouseSelection = null
+  draggedSelection = false
+  verticalCaretGoal = null
+  if (event.button !== 0 || event.pointerType !== 'mouse' || !editor.isContentEditable) return
+  const point = editorPointFromScreen(event.clientX, event.clientY)
+  if (!point) return
+  const selection = getSelection()
+  const anchor = event.shiftKey && editor.contains(selection.anchorNode)
+    ? {node: selection.anchorNode, offset: selection.anchorOffset}
+    : point
+  mouseSelection = {anchor, id: event.pointerId, x: event.clientX, y: event.clientY}
+})
+
+function extendMouseSelection(event) {
+  if (mouseSelection?.id !== event.pointerId) return
+  const {anchor, x, y} = mouseSelection
+  if (!draggedSelection && Math.hypot(event.clientX - x, event.clientY - y) < 3) return
+  if (!editor.contains(anchor.node)) return
+  const point = editorPointFromScreen(event.clientX, event.clientY)
+  if (!point) return
+  draggedSelection = true
+  getSelection().setBaseAndExtent(anchor.node, anchor.offset, point.node, point.offset)
+  rememberSelection()
+  scheduleEditorCaret()
+}
+
+window.addEventListener('pointermove', extendMouseSelection)
+window.addEventListener('pointerup', (event) => {
+  extendMouseSelection(event)
+  mouseSelection = null
+})
+window.addEventListener('pointercancel', () => { mouseSelection = null })
+
+function scheduleEditorCaret() {
+  if (caretFrame != null) return
+  caretFrame = requestAnimationFrame(() => {
+    caretFrame = null
+    const selection = getSelection()
+    if (document.activeElement !== editor || !document.hasFocus() || !editor.isContentEditable ||
+        state.composing || !selection.rangeCount || !selection.isCollapsed || !editor.contains(selection.anchorNode)) {
+      editorCaret.hidden = true
+      return
+    }
+    const range = selection.getRangeAt(0)
+    const rect = editorCaretRect(range)
+    const layout = editorLayout.getBoundingClientRect()
+    editorCaret.hidden = !rect.height
+    if (editorCaret.hidden) return
+    editorCaret.style.left = `${rect.left - layout.left + editorLayout.scrollLeft}px`
+    editorCaret.style.top = `${rect.top - layout.top + editorLayout.scrollTop + 3}px`
+    editorCaret.style.height = `${Math.max(1, rect.height - 6)}px`
+  })
+}
+
+function editorCaretRect(range) {
+  const {startContainer: container, startOffset: offset} = range
+  if (container.nodeType === Node.ELEMENT_NODE) {
+    const rows = editorRows()
+    const row = selectedEditorRows(rows, range)[0]
+    if (row) {
+      const point = rowPointAt(row, rowOffsetAt(row, container, offset))
+      if (point.node.nodeType === Node.TEXT_NODE) {
+        const rect = editorPointRect(point.node, point.offset)
+        if (rect.height) return rect
+      }
+      if (!caretRowText(row)) return blankEditorRowRect(row)
+    }
+    const next = container.childNodes[offset]
+    if (next?.nodeName === 'BR') {
+      const line = next.getBoundingClientRect()
+      if (line.height) return line
+    }
+  }
+  return range.getBoundingClientRect()
+}
+
+editor.addEventListener('focus', () => {
+  ensureEditorCaret()
+  scheduleEditorCaret()
+})
+editor.addEventListener('blur', () => {
+  editorCaret.hidden = true
+  verticalCaretGoal = null
+  mouseSelection = null
+})
+editor.addEventListener('click', (event) => {
+  if (editor.isContentEditable && event.detail <= 1 && !draggedSelection) {
+    const point = editorPointFromScreen(event.clientX, event.clientY)
+    const selection = getSelection()
+    if (point && event.shiftKey && editor.contains(selection.anchorNode)) {
+      selection.extend(point.node, point.offset)
+    } else if (point && !event.shiftKey) {
+      selection.collapse(point.node, point.offset)
+    }
+    rememberSelection()
+  }
+  ensureEditorCaret()
+  scheduleEditorCaret()
+})
+editor.addEventListener('input', () => { verticalCaretGoal = null })
+document.addEventListener('selectionchange', scheduleEditorCaret)
+for (const event of ['input', 'keyup', 'compositionstart', 'compositionend']) editor.addEventListener(event, scheduleEditorCaret)
+for (const event of ['focus', 'blur', 'resize']) window.addEventListener(event, scheduleEditorCaret)
 
 const inlineFormats = {
   bold: ['strong', 'strong,b'],
@@ -1327,6 +1658,47 @@ function toggleInlineFormat(range, [tag, selector]) {
 
 const listTag = (node) => node.nodeName === 'UL' || node.nodeName === 'OL'
 
+function appendContainerRows(rows, container, {kind, level, item = null, block = null} = {}) {
+  let nodes = []
+  let startOffset = 0
+  let lineIndex = 0
+  let hasBreak = false
+  const children = [...container.childNodes]
+  const splitLines = children.some((node, index) => node.nodeName === 'BR' && index < children.length - 1)
+  const flush = (endOffset, force = false) => {
+    if (!force && !nodes.length) return
+    rows.push({
+      nodes,
+      kind,
+      level,
+      item,
+      block: block || (!item && !splitLines ? container : null),
+      caretContainer: item || block || container,
+      startOffset,
+      endOffset,
+      lineIndex,
+    })
+    nodes = []
+  }
+  for (let index = 0; index < children.length; index++) {
+    const child = children[index]
+    const finalBreak = child.nodeName === 'BR' && index === children.length - 1
+    if (finalBreak) {
+      nodes.push(child)
+      continue
+    }
+    if (child.nodeName === 'BR' || (item && listTag(child))) {
+      flush(index, child.nodeName === 'BR')
+      startOffset = index + 1
+      lineIndex++
+      if (child.nodeName === 'BR') hasBreak = true
+      continue
+    }
+    nodes.push(child)
+  }
+  flush(children.length, nodes.length > 0 || (hasBreak && lineIndex > 0) || children.length === 0)
+}
+
 function editorRows() {
   const rows = []
   function addList(list, depth = 1) {
@@ -1335,43 +1707,66 @@ function editorRows() {
     const level = explicit ? Number(explicit[2]) : depth
     for (const item of list.children) {
       if (item.nodeName !== 'LI') continue
-      const children = [...item.childNodes]
-      const nested = children.filter(listTag)
-      const nodes = children.filter((node) => !listTag(node))
-      const hasLine = nodes.some((node) => node.nodeType === Node.ELEMENT_NODE || node.textContent.trim())
-      if (hasLine || !nested.length) rows.push({nodes, item, kind, level})
-      for (const child of nested) addList(child, level + 1)
+      appendContainerRows(rows, item, {kind, level, item})
+      for (const child of item.children) if (listTag(child)) addList(child, level + 1)
     }
   }
   let inline = []
-  function endInlineRow() {
-    if (inline.length) rows.push({nodes: inline, level: 0})
+  let inlineStart = 0
+  let inlineLine = 0
+  function endInlineRow(endOffset, force = false) {
+    if (inline.length || force) {
+      rows.push({
+        nodes: inline,
+        caretContainer: editor,
+        startOffset: inlineStart,
+        endOffset,
+        lineIndex: inlineLine,
+        level: 0,
+      })
+    }
     inline = []
+    inlineStart = endOffset
   }
-  for (const node of editor.childNodes) {
+  const children = [...editor.childNodes]
+  for (let index = 0; index < children.length; index++) {
+    const node = children[index]
     if (listTag(node)) {
-      endInlineRow()
+      endInlineRow(index)
       addList(node)
+      inlineStart = index + 1
     } else if (lineBlocks.has(node.nodeName)) {
-      endInlineRow()
-      rows.push({nodes: [...node.childNodes], block: node, level: 0})
+      endInlineRow(index)
+      appendContainerRows(rows, node, {block: node, level: 0})
+      inlineStart = index + 1
     } else {
-      inline.push(node)
-      if (node.nodeName === 'BR') endInlineRow()
+      if (node.nodeName === 'BR' && index < children.length - 1) {
+        endInlineRow(index, true)
+        inlineLine++
+        inlineStart = index + 1
+      } else {
+        inline.push(node)
+      }
     }
   }
-  endInlineRow()
+  endInlineRow(children.length, inline.length > 0 || inlineLine > 0)
   return rows.length ? rows : [{nodes: [], level: 0}]
 }
 
 function selectedEditorRows(rows, range) {
   const contains = (row, node) => row.nodes.some((content) => content === node || content.contains(node)) ||
-    row.block === node || row.item === node
-  if (range.collapsed && range.startContainer === editor) {
-    const child = editor.childNodes[range.startOffset] || editor.lastChild
-    return [rows.find((row) => contains(row, child) || row.item?.parentNode === child) || rows[rows.length - 1]]
+    row.block === node || row.item === node || row.caretContainer === node
+  if (range.collapsed) {
+    const {startContainer, startOffset} = range
+    const boundary = rows.find((row) => row.caretContainer === startContainer &&
+      startOffset >= row.startOffset && startOffset <= row.endOffset)
+    if (boundary) return [boundary]
+    if (startContainer === editor) {
+      const child = editor.childNodes[startOffset] || editor.lastChild
+      return [rows.find((row) => contains(row, child) || row.item?.parentNode === child) || rows.at(-1)]
+    }
+    return rows.filter((row) => contains(row, startContainer))
   }
-  if (range.collapsed) return rows.filter((row) => contains(row, range.startContainer))
   function overlaps(node) {
     if (!range.intersectsNode(node)) return false
     if (node.nodeType === Node.TEXT_NODE) {
@@ -1384,9 +1779,10 @@ function selectedEditorRows(rows, range) {
     while ((text = walker.nextNode())) if (overlaps(text)) return true
     return false
   }
-  return rows.filter(({nodes, block, item}) => {
+  return rows.filter(({nodes, block, item, caretContainer, startOffset}) => {
     if (nodes.length) return nodes.some(overlaps)
-    return range.intersectsNode(block || item)
+    const boundary = item || block || caretContainer?.childNodes[startOffset]
+    return boundary ? range.intersectsNode(boundary) : false
   })
 }
 
@@ -1636,6 +2032,7 @@ const historyLineNumbers = $('#timeslider-line-numbers')
 const historyShowLineNumbers = $('#timeslider-line-numbers-toggle')
 const historyFollow = $('#timeslider-follow')
 const historySpeed = $('#timeslider-speed')
+const historyPlay = $('#timeslider-play')
 historyFont.replaceChildren(...[...$('#setting-font').options].map((option) => option.cloneNode(true)))
 uiLanguage.text(historyFont.options[0], '默认')
 
@@ -1651,7 +2048,8 @@ function applyHistorySettings({font, lineNumbers, follow, speed} = {}) {
   historyFollow.checked = follow !== false
   updateCheckboxClass(historyShowLineNumbers)
   updateCheckboxClass(historyFollow)
-  historySpeed.value = speed || '100'
+  historySpeed.value = String(speed ?? '100')
+  if (!historySpeed.value) historySpeed.value = '100'
   revisionPreview.style.fontFamily = historyFont.value
   setHidden(historyLineNumbers, !historyShowLineNumbers.checked)
 }
@@ -1666,6 +2064,9 @@ for (const input of [historyFont, historyShowLineNumbers, historyFollow, history
     }
     localStorage.setItem(historySettingsKey, JSON.stringify(settings))
     applyHistorySettings(settings)
+    if (input === historySpeed && state.timesliderPlayback?.waiting) {
+      scheduleNextRevision(state.timesliderPlayback)
+    }
   })
 }
 
@@ -1750,12 +2151,15 @@ function updateTimesliderMarkers() {
   }
 }
 
+function updatePlaybackButton(playing) {
+  historyPlay.textContent = playing ? 'Ⅱ' : '▶'
+  uiLanguage.label(historyPlay, playing ? '暂停修订播放' : '播放修订')
+}
+
 function stopTimesliderPlayback() {
-  clearTimeout(state.timesliderPlaybackTimer)
-  state.timesliderPlaybackTimer = null
+  clearTimeout(state.timesliderPlayback?.waiting?.timer)
   state.timesliderPlayback = null
-  $('#timeslider-play').textContent = '▶'
-  uiLanguage.label($('#timeslider-play'), '播放修订')
+  updatePlaybackButton(false)
 }
 
 function stepTimeslider(direction) {
@@ -1765,33 +2169,53 @@ function stepTimeslider(direction) {
   void loadRevision(next)
 }
 
-function playTimeslider() {
-  if (state.timesliderPlayback) {
+function scheduleNextRevision(playback) {
+  const waiting = playback.waiting
+  const {revision, displayedAt} = waiting
+  const timestamp = state.timesliderRevisions[revision]?.timestamp
+  const nextTimestamp = state.timesliderRevisions[revision + 1]?.timestamp
+  const gap = Math.max(80, Math.min(1500, (nextTimestamp ?? 0) - (timestamp ?? 0)))
+  const interval = historySpeed.value === 'realtime' ? gap : Number(historySpeed.value)
+  clearTimeout(waiting.timer)
+  waiting.timer = setTimeout(() => {
+    playback.waiting = null
+    void advanceTimesliderPlayback(playback, revision + 1)
+  }, Math.max(0, interval - (performance.now() - displayedAt)))
+}
+
+async function advanceTimesliderPlayback(playback, revision) {
+  revisionSlider.value = String(revision)
+  const loaded = await loadRevision(revision)
+  if (state.timesliderPlayback !== playback) return
+  if (!loaded || playback.paused || revision >= Number(revisionSlider.max)) {
     stopTimesliderPlayback()
     return
   }
-  const last = Number(revisionSlider.max)
-  const current = Number(revisionSlider.value)
-  if (last === 0) return
-  const playback = Symbol()
-  state.timesliderPlayback = playback
-  $('#timeslider-play').textContent = 'Ⅱ'
-  uiLanguage.label($('#timeslider-play'), '暂停修订播放')
-  const advance = async (revision) => {
-    revisionSlider.value = String(revision)
-    const loaded = await loadRevision(revision)
-    if (state.timesliderPlayback !== playback) return
-    if (!loaded || revision === last) return stopTimesliderPlayback()
-    const timestamp = state.timesliderRevisions[revision]?.timestamp
-    const nextTimestamp = state.timesliderRevisions[revision + 1]?.timestamp
-    const gap = Math.max(80, Math.min(1500, (nextTimestamp ?? 0) - (timestamp ?? 0)))
-    const speed = historySpeed.value
-    state.timesliderPlaybackTimer = setTimeout(() => advance(revision + 1), speed === 'realtime' ? gap : Number(speed))
-  }
-  void advance(current === last ? 0 : current + 1)
+  playback.waiting = {revision, displayedAt: performance.now(), timer: null}
+  scheduleNextRevision(playback)
 }
 
-$('#timeslider-play').addEventListener('click', playTimeslider)
+function playTimeslider() {
+  const active = state.timesliderPlayback
+  if (active) {
+    if (active.waiting) stopTimesliderPlayback()
+    else {
+      // Reuse the in-flight revision if playback resumes before it finishes loading.
+      active.paused = !active.paused
+      updatePlaybackButton(!active.paused)
+    }
+    return
+  }
+  const last = Number(revisionSlider.max)
+  if (last === 0) return
+  const current = Number(revisionSlider.value)
+  const playback = {paused: false, waiting: null}
+  state.timesliderPlayback = playback
+  updatePlaybackButton(true)
+  void advanceTimesliderPlayback(playback, current === last ? 0 : current + 1)
+}
+
+historyPlay.addEventListener('click', playTimeslider)
 $('#timeslider-back').addEventListener('click', () => stepTimeslider(-1))
 $('#timeslider-forward').addEventListener('click', () => stepTimeslider(1))
 function returnToLivePad({updateUrl = true} = {}) {
@@ -1878,6 +2302,7 @@ function restorePadViewFromUrl() {
     const revision = sharedRevision(route)
     if (historyPanel.hidden) void openTimeslider(revision, {pushHistory: false}).catch(showPadError)
     else if (revision != null) {
+      stopTimesliderPlayback()
       revisionSlider.value = String(Math.min(revision, Number(revisionSlider.max)))
       void loadRevision(Number(revisionSlider.value))
     }
@@ -1918,8 +2343,23 @@ async function showExport(format, revision = null) {
     setHidden(exportPanel, false)
   }
   let response
+  const exportPromise = request(padUrl(`/export/${format}?${query}`), {binary})
+  if (binary && !historyPanel.hidden && state.export === pending) {
+    void exportPromise.then((content) => {
+      if (state.export !== pending || exportPanel.hidden) return
+      state.export = {format, content, filename: `${state.readOnlyId || padId}${extension}`}
+      uiLanguage.text(exportTitle, title)
+      uiLanguage.text(exportStatus, '文件已生成 · {0} KB', Math.ceil(content.byteLength / 1024))
+      setHidden(exportPreview, true)
+      setHidden(downloadButton, false)
+      setHidden(exportActions, true)
+    }, (error) => {
+      if (state.export === pending && !exportPanel.hidden) uiLanguage.text(exportStatus, '导出失败：{0}', error.message)
+    })
+    return
+  }
   try {
-    response = await request(padUrl(`/export/${format}?${query}`), {binary})
+    response = await exportPromise
   } catch (error) {
     if (!pending) throw error
     if (state.export === pending && !exportPanel.hidden) {

@@ -6,7 +6,28 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import {test} from 'node:test'
+import {Script} from 'node:vm'
+import {pathToFileURL} from 'node:url'
 import {extractRuntime, resolveRuntimeRoot} from '../backend/server.js'
+
+test('parses Etherpad UI source as a classic browser script', async () => {
+  const languageScript = (await fs.readFile(new URL('../src/ui-language.js', import.meta.url), 'utf8')).trimEnd()
+  const appScript = await fs.readFile(new URL('../src/main.js', import.meta.url), 'utf8')
+  assert.doesNotThrow(() => new Script(`${languageScript}\n\n${appScript}`, {filename: 'etherpad-ui/app.js'}))
+})
+
+test('finds the runtime archive from the installed backend entry', async () => {
+  const root = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), 'etherpad-package-layout-'))
+  try {
+    const assets = path.join(root, 'web', 'etherpad-runtime')
+    await fs.mkdir(assets, {recursive: true})
+    await fs.writeFile(path.join(assets, 'runtime.tar.gz'), '')
+    const backend = pathToFileURL(path.join(root, 'backend', 'server.js'))
+    assert.equal(resolveRuntimeRoot(backend), assets)
+  } finally {
+    await fs.rm(root, {recursive: true, force: true})
+  }
+})
 
 test('builds a relocatable Etherpad archive for this platform', async () => {
   const packageDir = resolveRuntimeRoot()

@@ -15,7 +15,7 @@
   "requests": ["open-pad"],
   "schemes": [],
   "backend": {
-    "entry": "backend/server.js",
+    "entry": "server.js",
     "port": 9001
   }
 }

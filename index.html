@@ -65,6 +65,7 @@
         <ol id="line-numbers" class="line-numbers" aria-label="行号" aria-hidden="true"><li>1</li></ol>
         <div id="editor" class="document-editor" role="textbox" aria-label="文档正文"
           aria-multiline="true" contenteditable="true" spellcheck="true"></div>
+        <span id="editor-caret" aria-hidden="true" hidden></span>
       </main>
 
       </div>
@@ -88,6 +89,15 @@
           <button id="timeslider-play" type="button" aria-label="播放修订">▶</button>
           <button id="timeslider-back" type="button" aria-label="上一个修订">‹</button>
           <button id="timeslider-forward" type="button" aria-label="下一个修订">›</button>
+          <label class="timeslider-option" for="timeslider-speed">播放速度
+            <select id="timeslider-speed">
+              <option value="100">100 毫秒/条</option>
+              <option value="200">200 毫秒/条</option>
+              <option value="500">500 毫秒/条</option>
+              <option value="1000">1000 毫秒/条</option>
+              <option value="realtime">按修订时间</option>
+            </select>
+          </label>
           <div class="timeslider-track-wrap">
             <div id="timeslider-markers" class="timeslider-markers"></div>
             <input id="revision-slider" type="range" aria-label="时间滑块" min="0" max="0" value="0">
@@ -109,9 +119,6 @@
         <label class="setting-row"><input id="timeslider-follow" type="checkbox" checked>跟随内容变化</label>
         <label class="setting-row"><input id="timeslider-line-numbers-toggle" type="checkbox" checked>行号</label>
         <label class="setting-field" for="timeslider-font">字体<select id="timeslider-font"></select></label>
-        <label class="setting-field" for="timeslider-speed">播放速度
-          <select id="timeslider-speed"><option value="100">原始速度</option><option value="realtime">实时</option><option value="200">200 毫秒</option><option value="500">500 毫秒</option><option value="1000">1000 毫秒</option></select>
-        </label>
       </section>
 
       <section id="export-panel" class="subpanel floating-panel is-hidden">

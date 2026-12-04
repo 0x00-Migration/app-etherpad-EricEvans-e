@@ -9,7 +9,6 @@ import {fileURLToPath} from 'node:url'
 import {serveSharedEtherpad, startSharedWorker, workerFlag} from './shared-server.js'
 
 export const ETHERPAD_VERSION = '3.3.22'
-const backendFile = fileURLToPath(import.meta.url)
 
 export function resolveRuntimeRoot(moduleUrl = import.meta.url) {
   const packageRoot = path.resolve(path.dirname(fileURLToPath(moduleUrl)), '..')
@@ -292,24 +291,18 @@ async function serveEmbeddedEtherpad() {
   })
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === backendFile) {
-  const runApp = async () => {
-    const dataRoot = process.env.ACDE_APP_DATA
-    if (!dataRoot || !path.isAbsolute(dataRoot)) throw new Error('ACDE_APP_DATA must be an absolute directory path')
-    if (process.argv[2] === workerFlag) {
-      const socketPath = path.join(dataRoot, 'service', 'ep.sock')
-      if (process.argv[3] !== socketPath) throw new Error('Invalid Etherpad service socket')
-      await startSharedWorker(socketPath, (socketPath) => startEtherpad({socketPath}))
-    } else if (process.platform === 'linux' && process.env.ACDE_APP_SOCKETS) {
-      await serveSharedEtherpad({dataRoot, port: Number(process.env.PORT || 9001), entry: backendFile})
-    } else if (process.env.ACDE_APP_ID) {
-      await serveEmbeddedEtherpad()
-    } else {
-      await startEtherpad()
-    }
+export async function runBackend(entry) {
+  const dataRoot = process.env.ACDE_APP_DATA
+  if (!dataRoot || !path.isAbsolute(dataRoot)) throw new Error('ACDE_APP_DATA must be an absolute directory path')
+  if (process.argv[2] === workerFlag) {
+    const socketPath = path.join(dataRoot, 'service', 'ep.sock')
+    if (process.argv[3] !== socketPath) throw new Error('Invalid Etherpad service socket')
+    await startSharedWorker(socketPath, (socketPath) => startEtherpad({socketPath}))
+  } else if (process.platform === 'linux' && process.env.ACDE_APP_SOCKETS) {
+    await serveSharedEtherpad({dataRoot, port: Number(process.env.PORT || 9001), entry})
+  } else if (process.env.ACDE_APP_ID) {
+    await serveEmbeddedEtherpad()
+  } else {
+    await startEtherpad()
   }
-  runApp().catch((error) => {
-    console.error(`Etherpad backend failed to start: ${error.stack || error}`)
-    process.exitCode = 1
-  })
 }

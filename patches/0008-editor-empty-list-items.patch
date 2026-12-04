@@ -3,17 +3,28 @@
 @@ -46,4 +46,6 @@ const getPadHTML = async (pad: PadType, revNum: string) => {
 -const getHTMLFromAtext = async (pad:PadType, atext: AText, authorColors?: string[]) => {
 +const getHTMLFromAtext = async (
-+    pad: PadType, atext: AText, authorColors?: string[], preserveEmptyListItems = false,
++    pad: PadType, atext: AText, authorColors?: string[], forDopameEditor = false,
 +) => {
    const apool = pad.apool();
    const textLines = atext.text.slice(0, -1).split('\n');
    const attribLines = splitAttributionLines(atext.attribs, atext.text);
-@@ -329,7 +331,7 @@ const getHTMLFromAtext = async (pad:PadType, atext: AText, authorColors?: string[])
+@@ -301,7 +303,9 @@
+     }
+     processNextChars(text.length - idx);
+ 
+-    return _processSpaces(assem.toString());
++    // The Dopame preview uses pre-wrap and can display the original spaces.
++    const html = assem.toString();
++    return forDopameEditor ? html : _processSpaces(html);
+   };
+   // end getLineHTML
+   const pieces = [css];
+@@ -329,7 +333,7 @@
      // If we are inside a list
      if (line.listLevel) {
        context = {
          line,
 -        lineContent,
-+        lineContent: lineContent || (preserveEmptyListItems ? '<br>' : ''),
++        lineContent: lineContent || (forDopameEditor ? '<br>' : ''),
          apool,
          attribLine: attribLines[i],

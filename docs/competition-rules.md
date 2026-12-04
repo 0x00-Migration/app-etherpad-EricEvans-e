@@ -1,6 +1,6 @@
 # Star Hunter 赛事与 Etherpad 迁移索引
 
-核对日期为 2026-12-03。实施与验收以赛事官网、推荐项目清单、选手指南及 Dopame 开发文档的当前内容为准。规则摘要用于快速查找，来源页面保留完整上下文。
+核对日期为 2026-12-04。实施与验收以赛事官网、推荐项目清单、选手指南及 Dopame 开发文档的当前内容为准。规则摘要用于快速查找，来源页面保留完整上下文。
 
 ## 官方文档与教程
 
@@ -67,15 +67,17 @@ Etherpad 卡片的完整提示为“编辑器是 iframe + contentEditable，先�
 
 ### 当前工具版本的文件打包核验
 
-CI 通过官方源码中固定的安装脚本安装 acdev 0.1.3。官网下载入口提供的 2.x 安装脚本使用另一种运行时文件名。[0.1.3 兼容安装脚本](https://github.com/0x00-Community/acdev/blob/07339cef2622505c2b5b919bdb6548901f17f6de/scripts/release/install.sh)
+CI 通过固定到 acdev 1.2.3 release commit 的官方安装脚本安装 CLI 和配套运行时。安装脚本版本 `a232e29dee61f971d0408ff337aef6436e86ed31`。
 
-2026-12-03 使用官网提供的 acdev 2.0.0 实测。配置检查通过，构建器拒绝含 `backend` 的项目。源码中这一限制也适用于 `--web-root`。当前仓库按 README 的 0.1.3 命令复建，CI 使用同一工具版本。[acdev 2.0.0 构建器源码](https://github.com/0x00-Community/acdev/blob/v2.0.0/scripts/cli/build.mjs)
+2026-12-03 使用官网提供的 acdev 2.0.0 实测。配置检查通过，构建器拒绝含 `backend` 的项目。源码中这一限制也适用于 `--web-root`。比赛通知指定评测采用 acdev 1.2.3 稳定版，CI 及 README 均固定该版本。
 
-CI 当前固定 acdev 0.1.3。该版本安装目录随附的 Backend 与 `acde.config.jsonc` 参考只列 `backend.entry`、`backend.port` 和应用的 `public`，没有说明 `backend.files`。对 acdev 0.1.3 做了最小项目检查：`acdev check` 接受 `backend.files`，但 `acdev build` 没有把该字段中的目录放入 `backend/`。因此当前 Etherpad 包把运行时归档及 UI 文件放在 `public/`，并在应用数据目录展开归档；仅配置 `backend.files` 不足以确保目录被打包。验收前仍须针对 CI 固定版本检查成品内容。
+acdev 0.1.3 的 Backend 与 `acde.config.jsonc` 参考只列 `backend.entry`、`backend.port` 和应用的 `public`，没有说明 `backend.files`。对该版本做了最小项目检查：`acdev check` 接受 `backend.files`，但 `acdev build` 没把指定目录放进 `backend/`。因此 Etherpad 包把运行时归档和 UI 文件放在 `public/`，并在应用数据目录展开归档；仅配置 `backend.files` 不足以保证文件被打包。
 
 提交 `56a1db9` 的 Linux CI 产物包含全部 779 个上游非依赖源码文件和 esbuild 的 Linux x86-64 可执行文件。该包在新建的本地 Dopame VM 完成首次安装和五项功能验证。在该环境探测的 `srcdoc` iframe 仍无法访问内部文档，顶层编辑区可键入文字并保存格式。[验证构建](https://github.com/0x00-Migration/app-etherpad-EricEvans-e/actions/runs/46965796876)
 
 CI 的打包测试逐项核对上游 Git 跟踪的 `src/` 文件。Linux x86-64 构建还检查归档包含该平台的 esbuild 二进制。
+
+2026-12-04 本地及 workflow 配置均切到 acdev 1.2.3；本地通过 Linux 配置检查和打包、8 项 Node.js 测试及 11 项单窗口 E2E。GitHub Actions 的干净 runner 结果待 workflow 推送后确认。1122 临时测试镜像完成桌面复测；赛事方随后提供了新版稳定 ISO，尚待复测。[架构和验证记录](architecture.md#自动化和实机验证)
 
 ## 本仓库复现与实现记录
 

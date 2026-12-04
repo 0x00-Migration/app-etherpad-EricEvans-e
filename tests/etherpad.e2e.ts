@@ -147,8 +147,8 @@ test('creates, formats, replays and exports a pad', {timeout: 180000}, async ({a
     return response.ok ? (await response.arrayBuffer()).byteLength : 0
   })
   assert.ok(fontSize > 0)
-  await window.locator('#timeslider-speed').selectOption('1000')
   await window.getByRole('button', {name: '关闭历史回放设置'}).click()
+  await window.locator('#timeslider-speed').selectOption('1000')
   await window.getByRole('button', {name: '播放修订'}).click()
   await expect(window.getByRole('button', {name: '暂停修订播放'})).toBeVisible()
   const lastRevision = Number(await slider.evaluate((control) => (control as HTMLInputElement).max))
@@ -171,12 +171,14 @@ test('creates, formats, replays and exports a pad', {timeout: 180000}, async ({a
     ['导出 HTML', 'html', /First revision retry/],
     ['导出纯文本', 'txt', /First revision/],
   ] as const) {
+    await expect(window.locator('#export-panel')).toHaveCSS('transform', 'none')
     await window.getByRole('button', {name: label}).click()
     const preview = window.locator('#export-preview')
     const expectedText = label === '导出 HTML' ? 'First revision retry' : 'First revision'
-    assert.equal(await preview.evaluate((element, text) => element.textContent?.includes(text), expectedText), true)
+    await expect(preview).toBeVisible()
+    await expect.poll(() => preview.evaluate((element, text) => element.textContent?.includes(text), expectedText)).toBe(true)
     if (label === '导出 HTML') {
-      assert.equal(await preview.evaluate((element) => element.textContent?.includes('<strong>')), true)
+      await expect.poll(() => preview.evaluate((element) => element.textContent?.includes('<strong>'))).toBe(true)
     }
     const target = join(home, `${padId}.${extension}`)
     await acde.chooseSaveFile(target)
@@ -195,6 +197,7 @@ test('creates, formats, replays and exports a pad', {timeout: 180000}, async ({a
 
   const officeDocx = join(home, `${padId}.docx`)
   await window.getByRole('button', {name: '导入/导出'}).click()
+  await expect(window.locator('#export-panel')).toHaveCSS('transform', 'none')
   await window.getByRole('button', {name: '导出 DOCX'}).click()
   await expect(window.getByRole('button', {name: '下载文件'})).toBeVisible({timeout: 30000})
   await acde.chooseSaveFile(officeDocx)
@@ -352,6 +355,7 @@ test('creates, formats, replays and exports a pad', {timeout: 180000}, async ({a
   await window.getByRole('button', {name: '设置'}).click()
   await expect(window.getByRole('heading', {name: '用户设置'})).toBeVisible()
   await expect(window.getByRole('heading', {name: 'Pad 设置'})).toBeVisible()
+  await expect(window.locator('#settings-panel')).toHaveCSS('transform', 'none')
   await window.locator('#setting-line-numbers').uncheck()
   await expect(window.locator('#line-numbers')).toBeHidden()
   await window.locator('#setting-line-numbers').check()
@@ -366,11 +370,13 @@ test('creates, formats, replays and exports a pad', {timeout: 180000}, async ({a
   await expect(window.getByRole('button', {name: '分享'})).toBeFocused()
   await window.getByRole('button', {name: '分享'}).click()
   await expect(window.locator('#share-link')).toHaveValue(/#pad=/)
+  await expect(window.locator('#share-panel')).toHaveCSS('transform', 'none')
   await window.locator('#share-readonly').check()
   await expect(window.locator('#share-link')).toHaveValue(/\/read-only\//)
   await expect(window.locator('#share-embed')).toHaveValue(/read-only/)
   await window.getByRole('button', {name: '关闭分享'}).click()
   await window.getByRole('button', {name: '设置'}).click()
+  await expect(window.locator('#settings-panel')).toHaveCSS('transform', 'none')
   await window.locator('#setting-sticky-chat').check()
   await expect(window.locator('#chat-panel')).toBeVisible()
   await expect(window.locator('#chat-toggle')).toBeVisible()
@@ -386,6 +392,7 @@ test('creates, formats, replays and exports a pad', {timeout: 180000}, async ({a
   assert.equal(reopenedChatState.chatHidden, false, JSON.stringify(reopenedChatState))
   await expect(window.locator('#chat-panel')).toBeVisible()
   await window.getByRole('button', {name: '设置'}).click()
+  await expect(window.locator('#settings-panel')).toHaveCSS('transform', 'none')
   await window.locator('#setting-chat-users').check()
   await expect(window.locator('#editor-panel')).toHaveClass(/chat-and-users/)
   await expect(window.locator('#users-panel')).toBeVisible()
@@ -544,6 +551,7 @@ test('creates, formats, replays and exports a pad', {timeout: 180000}, async ({a
   await expect(remoteMark).toBeVisible()
   const fadedColor = await remoteMark.evaluate((mark) => getComputedStyle(mark).backgroundColor)
   await window.getByRole('button', {name: '设置'}).click()
+  await expect(window.locator('#settings-panel')).toHaveCSS('transform', 'none')
   await window.locator('#setting-fade-authors').uncheck()
   await expect.poll(() => remoteMark.evaluate((mark) => getComputedStyle(mark).backgroundColor)).not.toBe(fadedColor)
 
@@ -563,6 +571,7 @@ test('creates, formats, replays and exports a pad', {timeout: 180000}, async ({a
   await expect(window.getByRole('button', {name: '加粗'})).toBeVisible()
 
   await window.getByRole('button', {name: '分享'}).click()
+  await expect(window.locator('#share-panel')).toHaveCSS('transform', 'none')
   await window.locator('#share-readonly').uncheck()
   await expect(window.locator('#share-link')).toHaveValue(/#pad=/)
   const editableLink = await window.locator('#share-link').evaluate((input) => (input as HTMLInputElement).value)
@@ -651,11 +660,311 @@ test('creates, formats, replays and exports a pad', {timeout: 180000}, async ({a
   await expect(window.locator('#timeslider-markers button')).toHaveCount(1)
   await window.getByRole('button', {name: '返回实时 Pad'}).click()
   await window.getByRole('button', {name: '导入/导出'}).click()
+  await expect(window.locator('#export-panel')).toHaveCSS('transform', 'none')
   await acde.chooseFiles([officeDocx])
   await window.getByRole('button', {name: '选择导入文件'}).click()
   await window.getByRole('button', {name: '导入文件', exact: true}).click()
   await expect(editor.locator('ul > li strong')).toContainText('First revision retry')
   await expect(window.locator('#export-status')).toContainText(`${padId}.docx`)
+})
+
+test('shows the insertion point and edits at the clicked position', async ({app}) => {
+  const window = app!
+  const editor = window.getByRole('textbox', {name: '文档正文'})
+  const caret = window.locator('#editor-caret')
+  await expect(window.getByRole('button', {name: '新建 Pad'})).toBeEnabled({timeout: 90000})
+  await window.locator('#pad-name').fill('editor-caret-qa')
+  await window.getByRole('button', {name: '新建 Pad'}).click()
+  await window.getByRole('button', {name: '我已保存'}).click()
+  await editor.click()
+  await expect(editor).toBeFocused()
+  await window.keyboard.type('ABCD')
+  await expect(window.locator('#sync-status')).toHaveAttribute('data-state', 'ready')
+
+  const point = await editor.evaluate((area) => {
+    const text = document.createTreeWalker(area, NodeFilter.SHOW_TEXT).nextNode()!
+    const range = document.createRange()
+    range.setStart(text, 2)
+    range.collapse(true)
+    const rect = range.getBoundingClientRect()
+    return {x: rect.left, y: rect.top + rect.height / 2}
+  })
+  await window.mouse.click(point.x, point.y)
+  await window.keyboard.type('X')
+  await expect(editor).toHaveText('ABXCD')
+  await expect(window.locator('#sync-status')).toHaveAttribute('data-state', 'ready')
+  await expect(caret).toBeVisible()
+  const caretX = () => caret.evaluate((element) => element.getBoundingClientRect().left)
+  const before = await caretX()
+  await window.keyboard.press('ArrowLeft')
+  await expect.poll(caretX).toBeLessThan(before)
+  await window.keyboard.press('Shift+ArrowLeft')
+  await expect(caret).toBeHidden()
+  await window.keyboard.press('End')
+  await expect(caret).toBeVisible()
+  const lineTop = await caret.evaluate((element) => element.getBoundingClientRect().top)
+  await window.keyboard.press('Enter')
+  const caretState = () => editor.evaluate((area) => {
+    const selection = getSelection()!
+    const range = selection.getRangeAt(0)
+    const preceding = range.cloneRange()
+    preceding.selectNodeContents(area)
+    preceding.setEnd(range.startContainer, range.startOffset)
+    return {
+      html: area.innerHTML,
+      before: preceding.cloneContents().querySelectorAll('br').length,
+      prefix: preceding.toString(),
+      container: selection.anchorNode?.nodeName,
+      offset: selection.anchorOffset,
+      rangeTop: range.getBoundingClientRect().top,
+      neighbors: [selection.anchorOffset - 1, selection.anchorOffset].map((index) => {
+        const node = selection.anchorNode!.childNodes[index]
+        if (!node) return null
+        const adjacent = document.createRange()
+        if (node.nodeType === Node.TEXT_NODE) adjacent.setStart(node, index < selection.anchorOffset ? node.length : 0)
+        else if (node.nodeName === 'BR') adjacent.setStartBefore(node)
+        else return node.getBoundingClientRect().top
+        adjacent.collapse(true)
+        const rect = adjacent.getBoundingClientRect()
+        return [rect.top, rect.height]
+      }),
+      top: document.querySelector('#editor-caret')!.getBoundingClientRect().top,
+    }
+  })
+  const beforeSave = await caretState()
+  await expect(window.locator('#sync-status')).toHaveAttribute('data-state', 'ready')
+  const afterSave = await caretState()
+  assert.ok(afterSave.top > lineTop, JSON.stringify({lineTop, beforeSave, afterSave}))
+  await window.keyboard.type('Next line')
+  await expect(window.locator('#sync-status')).toHaveAttribute('data-state', 'ready')
+  const savedText = await editor.evaluate(async () => {
+    const response = await fetch('/dopame/api/pads/editor-caret-qa/export/text')
+    if (!response.ok) throw new Error(`Text export failed with HTTP ${response.status}`)
+    return response.text()
+  })
+  assert.equal(savedText.trimEnd(), 'ABXCD\nNext line')
+  await window.getByRole('button', {name: '设置', exact: true}).click()
+  await expect(caret).toBeHidden()
+})
+
+test('drags to select a passage and moves vertically at the same column', async ({app}) => {
+  const window = app!
+  const editor = window.locator('#editor')
+  const caret = window.locator('#editor-caret')
+  await expect(window.getByRole('button', {name: '新建 Pad'})).toBeEnabled({timeout: 90000})
+  await window.locator('#pad-name').fill('editor-selection-qa')
+  await window.getByRole('button', {name: '新建 Pad'}).click()
+  await window.getByRole('button', {name: '我已保存'}).click()
+  await editor.click()
+  await window.keyboard.type('ABCDEFGHIJ')
+  await window.keyboard.press('Enter')
+  await window.keyboard.type('XY')
+  await window.keyboard.press('Enter')
+  await window.keyboard.type('0123456789')
+  await expect(window.locator('#sync-status')).toHaveAttribute('data-state', 'ready')
+
+  const points = await editor.evaluate((area) => {
+    const walker = document.createTreeWalker(area, NodeFilter.SHOW_TEXT)
+    const nodes: Text[] = []
+    let node
+    while ((node = walker.nextNode())) nodes.push(node as Text)
+    const point = (value: string, offset: number) => {
+      const text = nodes.find((node) => node.data === value)!
+      const range = document.createRange()
+      range.setStart(text, offset)
+      range.collapse(true)
+      const rect = range.getBoundingClientRect()
+      return {x: rect.left, y: rect.top + rect.height / 2}
+    }
+    return {start: point('ABCDEFGHIJ', 2), end: point('ABCDEFGHIJ', 6), last: point('0123456789', 8)}
+  })
+  const selectionText = () => editor.evaluate(() => getSelection()!.toString())
+  await window.mouse.move(points.start.x, points.start.y)
+  await window.mouse.down()
+  await window.mouse.move(points.end.x, points.end.y, {steps: 5})
+  await window.mouse.up()
+  await expect.poll(selectionText).toBe('CDEF')
+  await expect(caret).toBeHidden()
+  await window.getByRole('button', {name: '加粗'}).click()
+  await expect(editor.locator('strong')).toHaveText('CDEF')
+
+  await window.mouse.click(points.last.x, points.last.y)
+  const readPosition = () => editor.evaluate(() => {
+    const selection = getSelection()!
+    return {text: selection.focusNode?.textContent, offset: selection.focusOffset}
+  })
+  await expect.poll(readPosition).toEqual({text: '0123456789', offset: 8})
+  await window.keyboard.press('ArrowUp')
+  await expect.poll(readPosition).toEqual({text: 'XY', offset: 2})
+  await window.keyboard.press('ArrowDown')
+  await expect.poll(readPosition).toEqual({text: '0123456789', offset: 8})
+})
+
+test('keeps the insertion point on the intended blank line', async ({app}) => {
+  const window = app!
+  const editor = window.locator('#editor')
+  const caret = window.locator('#editor-caret')
+  const padId = 'blank-line-caret-qa'
+  const sync = window.locator('#sync-status')
+  await expect(window.getByRole('button', {name: '新建 Pad'})).toBeEnabled({timeout: 90000})
+  await window.locator('#pad-name').fill(padId)
+  await window.getByRole('button', {name: '新建 Pad'}).click()
+  await window.getByRole('button', {name: '我已保存'}).click()
+  await editor.evaluate(async (_area, padId) => {
+    const path = `/dopame/api/pads/${padId}`
+    const {revisionCount} = await fetch(path).then((response) => response.json())
+    const response = await fetch(path, {
+      method: 'PUT',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({html: 'ALPHA<br><br><br>OMEGA', baseRevision: revisionCount - 1,
+        mapper: 'blank-line-test-author', name: 'Blank line test author'}),
+    })
+    if (!response.ok) throw new Error(await response.text())
+  }, padId)
+  await expect.poll(() => editor.evaluate((area) => area.textContent)).toBe('ALPHAOMEGA')
+  await expect(window.locator('#line-numbers li')).toHaveCount(4)
+  const first = await editor.evaluate((area) => {
+    const text = document.createTreeWalker(area, NodeFilter.SHOW_TEXT).nextNode() as Text
+    const point = (offset: number) => {
+      const range = document.createRange()
+      range.setStart(text, offset)
+      range.collapse(true)
+      const rect = range.getBoundingClientRect()
+      return {x: rect.left, y: rect.top + rect.height / 2}
+    }
+    return {start: point(0), end: point(text.length), height: parseFloat(getComputedStyle(area).lineHeight)}
+  })
+  const beforeCaret = () => editor.evaluate((area) => {
+    const range = getSelection()!.getRangeAt(0).cloneRange()
+    const before = document.createRange()
+    before.selectNodeContents(area)
+    before.setEnd(range.startContainer, range.startOffset)
+    return {text: before.toString(), breaks: before.cloneContents().querySelectorAll('br').length}
+  })
+  const caretTop = () => caret.evaluate((element) => element.getBoundingClientRect().top)
+  const expectBlankLine = async (line: number, firstTop: number) => {
+    await expect.poll(beforeCaret).toEqual({text: 'ALPHA', breaks: line - 1})
+    await expect(caret).toBeVisible()
+    await expect.poll(async () => Math.abs((await caretTop()) - firstTop - (line - 1) * first.height)).toBeLessThan(3)
+    await expect.poll(async () => Math.abs(await caret.evaluate((element) => element.getBoundingClientRect().left) - first.start.x)).toBeLessThan(3)
+  }
+  await window.mouse.click(first.end.x, first.end.y)
+  await expect(caret).toBeVisible()
+  const firstTop = await caretTop()
+  await window.mouse.click(first.start.x + 12, first.start.y + 2 * first.height)
+  await expectBlankLine(3, firstTop)
+  await window.keyboard.press('Home')
+  await expectBlankLine(3, firstTop)
+  await window.keyboard.press('ArrowUp')
+  await expectBlankLine(2, firstTop)
+  await window.keyboard.press('ArrowDown')
+  await expectBlankLine(3, firstTop)
+
+  await window.mouse.click(first.end.x, first.end.y)
+  await window.keyboard.press('Enter')
+  await expect(sync).toHaveAttribute('data-state', 'ready')
+  await expectBlankLine(2, firstTop)
+  await window.keyboard.type('INSERTED')
+  await expect(sync).toHaveAttribute('data-state', 'ready')
+  const text = await editor.evaluate(async (_area, padId) => {
+    const response = await fetch(`/dopame/api/pads/${padId}/export/text`)
+    if (!response.ok) throw new Error(await response.text())
+    return response.text()
+  }, padId)
+  assert.equal(text.trimEnd(), 'ALPHA\nINSERTED\n\n\nOMEGA')
+})
+
+test('inserts physical Space keys as text and Enter as a line break', async ({app}) => {
+  const window = app!
+  const editor = window.locator('#editor')
+  const sync = window.locator('#sync-status')
+  const id = 'space-key-qa'
+  await expect(window.getByRole('button', {name: '新建 Pad'})).toBeEnabled({timeout: 90000})
+  await window.locator('#pad-name').fill(id)
+  await window.getByRole('button', {name: '新建 Pad'}).click()
+  await window.getByRole('button', {name: '我已保存'}).click()
+  await editor.click()
+  await window.keyboard.type('alpha')
+  const text = () => editor.evaluate((area) => area.textContent)
+  await window.keyboard.press('Space')
+  await expect(sync).toHaveAttribute('data-state', 'ready')
+  await expect.poll(text).toBe('alpha ')
+  await window.keyboard.press('Space')
+  await expect(sync).toHaveAttribute('data-state', 'ready')
+  await expect.poll(text).toBe('alpha  ')
+  await window.keyboard.type('beta')
+  await expect.poll(text).toBe('alpha  beta')
+  await expect(window.locator('#line-numbers li')).toHaveCount(1)
+  await expect(sync).toHaveAttribute('data-state', 'ready')
+  await expect.poll(text).toBe('alpha  beta')
+  await window.keyboard.press('Enter')
+  await window.keyboard.type('gamma')
+  await window.keyboard.press('Space')
+  await window.keyboard.type('delta')
+  await expect(sync).toHaveAttribute('data-state', 'ready')
+  const savedText = () => editor.evaluate(async (_area, id) => {
+    const response = await fetch(`/dopame/api/pads/${id}/export/text`)
+    if (!response.ok) throw new Error(await response.text())
+    return response.text()
+  }, id)
+  assert.equal((await savedText()).trimEnd(), 'alpha  beta\ngamma delta')
+
+  await window.keyboard.press('Enter')
+  await window.keyboard.type('    third line')
+  await expect(sync).toHaveAttribute('data-state', 'ready')
+  assert.equal((await savedText()).trimEnd(), 'alpha  beta\ngamma delta\n    third line')
+  const secondEnd = await editor.evaluate((area) => {
+    const walker = document.createTreeWalker(area, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT)
+    let line = 0
+    let last: Text | undefined
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (node.nodeName === 'BR' && ++line === 2) break
+      if (line === 1 && node.nodeType === Node.TEXT_NODE) last = node as Text
+    }
+    const range = document.createRange()
+    range.setStart(last!, last!.length)
+    range.collapse(true)
+    const rect = range.getBoundingClientRect()
+    return {x: rect.right - 3, y: rect.top + rect.height / 2, top: rect.top}
+  })
+  const insertionPoint = () => editor.evaluate((area) => {
+    const range = getSelection()!.getRangeAt(0)
+    const before = document.createRange()
+    before.selectNodeContents(area)
+    before.setEnd(range.startContainer, range.startOffset)
+    return {breaks: before.cloneContents().querySelectorAll('br').length, text: before.toString()}
+  })
+  await editor.evaluate((area) => {
+    const walker = document.createTreeWalker(area, NodeFilter.SHOW_TEXT)
+    let nextLine: Text | undefined
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (node.textContent === '    third line') nextLine = node as Text
+    }
+    if (!nextLine) throw new Error('Missing indented following line')
+    const descriptor = Object.getOwnPropertyDescriptor(document, 'caretPositionFromPoint')
+    Object.defineProperty(document, 'caretPositionFromPoint', {
+      configurable: true,
+      value: () => ({offsetNode: nextLine!, offset: 0}),
+    })
+    area.addEventListener('click', () => {
+      if (descriptor) Object.defineProperty(document, 'caretPositionFromPoint', descriptor)
+      else Reflect.deleteProperty(document, 'caretPositionFromPoint')
+    }, {once: true})
+  })
+  await window.mouse.click(secondEnd.x, secondEnd.y)
+  assert.deepEqual(await insertionPoint(), {breaks: 1, text: 'alpha  betagamma delta'})
+  const caretTop = () => window.locator('#editor-caret').evaluate((caret) => caret.getBoundingClientRect().top)
+  for (const spaces of [' ', '  ']) {
+    await window.keyboard.press('Space')
+    assert.deepEqual(await insertionPoint(), {breaks: 1, text: 'alpha  betagamma delta' + spaces})
+    await expect(sync).toHaveAttribute('data-state', 'ready')
+    assert.deepEqual(await insertionPoint(), {breaks: 1, text: 'alpha  betagamma delta' + spaces})
+    await expect.poll(async () => Math.abs(await caretTop() - (secondEnd.top + 3))).toBeLessThan(3)
+    assert.equal((await savedText()).trimEnd(), 'alpha  beta\ngamma delta' + spaces + '\n    third line')
+  }
+  await window.keyboard.type('123')
+  await expect(sync).toHaveAttribute('data-state', 'ready')
+  assert.equal((await savedText()).trimEnd(), 'alpha  beta\ngamma delta  123\n    third line')
 })
 
 test('keeps chat history, unread counts and the reader’s scroll position', async ({app}) => {
@@ -775,6 +1084,7 @@ test('opens Pad settings and shares the selected Timeslider revision', async ({a
 
   const share = window.getByRole('button', {name: '分享', exact: true})
   await share.click()
+  await expect(window.locator('#share-panel')).toHaveCSS('transform', 'none')
   await window.locator('#share-readonly').uncheck()
   await expect(window.locator('#share-link')).toHaveValue(new RegExp(`view=timeslider&rev=${revision}$`))
   const editableLink = await window.locator('#share-link').evaluate((input) => (input as HTMLInputElement).value)
@@ -793,6 +1103,88 @@ test('opens Pad settings and shares the selected Timeslider revision', async ({a
     await expect(preview).toHaveText('First shared revision')
     await expect(editor).toHaveAttribute('contenteditable', mode)
   }
+})
+
+test('applies playback speed to the pending revision and remembers it after reopening', async ({app}) => {
+  const window = app!
+  const editor = window.locator('#editor')
+  const preview = window.locator('#revision-preview')
+  const slider = window.locator('#revision-slider')
+  const speed = window.locator('#timeslider-speed')
+  const play = window.locator('#timeslider-play')
+  await expect(window.getByRole('button', {name: '新建 Pad'})).toBeEnabled({timeout: 90000})
+  await window.locator('#pad-name').fill('playback-speed-qa')
+  await window.getByRole('button', {name: '新建 Pad'}).click()
+  await window.getByRole('button', {name: '我已保存'}).click()
+  for (const [index, text] of ['First playback edit', 'Second playback edit', 'Third playback edit'].entries()) {
+    await editor.fill(text)
+    await expect(slider).toHaveAttribute('max', String(index + 1))
+  }
+  await window.getByRole('button', {name: '打开历史版本'}).click()
+  await expect(preview).toHaveText('Third playback edit')
+  await expect(window.getByRole('combobox', {name: '播放速度'})).toBeVisible()
+  await speed.selectOption('1000')
+
+  const {now} = await window.clock.install()
+  await window.clock.pauseAt(now + 100)
+  const togglePlayback = () => play.evaluate((button) => (button as HTMLButtonElement).click())
+  const setSpeed = (value: string) => speed.evaluate((element, value) => {
+    const select = element as HTMLSelectElement
+    select.value = value
+    select.dispatchEvent(new Event('change', {bubbles: true}))
+  }, value)
+  await togglePlayback()
+  await expect(window.locator('#revision-label')).toHaveText('修订 1 / 共 4')
+  await window.clock.runFor(100)
+  await setSpeed('200')
+  await window.clock.runFor(99)
+  await expect(slider).toHaveJSProperty('value', '0')
+  await window.clock.runFor(1)
+  await expect(preview).toHaveText('First playback edit')
+
+  await setSpeed('500')
+  await window.clock.runFor(499)
+  await expect(slider).toHaveJSProperty('value', '1')
+  await togglePlayback()
+  await window.clock.runFor(1000)
+  await expect(slider).toHaveJSProperty('value', '1')
+  await togglePlayback()
+  await expect(preview).toHaveText('Second playback edit')
+  await window.clock.runFor(500)
+  await expect(preview).toHaveText('Third playback edit')
+  await expect(play).toHaveAttribute('aria-label', '播放修订')
+  await window.clock.resume()
+  await window.getByRole('button', {name: '返回实时 Pad'}).click()
+  await window.getByRole('button', {name: '打开历史版本'}).click()
+  await expect(preview).toHaveText('Third playback edit')
+  await expect(speed).toHaveJSProperty('value', '500')
+
+  const {now: reopenedAt} = await window.clock.state()
+  await window.clock.pauseAt(reopenedAt + 100)
+  await play.evaluate((button) => {
+    const originalFetch = window.fetch
+    window.fetch = async (...args) => {
+      if (!/\/revisions\/0\?/.test(args[0].toString())) return originalFetch(...args)
+      const attempts = Number(button.getAttribute('data-test-first-revision-requests') || '0')
+      button.setAttribute('data-test-first-revision-requests', String(attempts + 1))
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      return originalFetch(...args)
+    }
+  })
+  await togglePlayback()
+  await expect(play).toHaveAttribute('data-test-first-revision-requests', '1')
+  await togglePlayback()
+  await expect(play).toHaveAttribute('aria-label', '播放修订')
+  await setSpeed('1000')
+  await togglePlayback()
+  await expect(play).toHaveAttribute('aria-label', '暂停修订播放')
+  await window.clock.runFor(300)
+  await expect(window.locator('#revision-label')).toHaveText('修订 1 / 共 4')
+  await expect(play).toHaveAttribute('data-test-first-revision-requests', '1')
+  await window.clock.runFor(999)
+  await expect(slider).toHaveJSProperty('value', '0')
+  await window.clock.runFor(1)
+  await expect(preview).toHaveText('First playback edit')
 })
 
 test('embeds selectable Chinese text in PDF exports', async ({app}) => {
@@ -827,7 +1219,7 @@ test('embeds selectable Chinese text in PDF exports', async ({app}) => {
 
 test('duplicates and deletes whole editor lines from the keyboard', async ({app}) => {
   const window = app!
-  const padId = 'editor-line-shortcuts'
+  const padId = 'editor-line-shortcuts-' + Date.now().toString(36)
   await expect(window.getByRole('button', {name: '新建 Pad'})).toBeEnabled({timeout: 90000})
   await window.getByLabel('Pad 名称').fill(padId)
   await window.getByRole('button', {name: '新建 Pad'}).click()

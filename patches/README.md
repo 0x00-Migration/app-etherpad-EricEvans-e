@@ -10,7 +10,7 @@
 | `0004-dopame-editor-api.patch` | Register the editor routes with the upstream Express server. |
 | `0005-skip-pnpm-probe.patch` | Skip the informational pnpm probe in the packaged backend. |
 | `0006-shared-service-socket.patch` | Bind the shared Dopame OS worker to its private Unix socket and support the embedded preview gateway. |
-| `0007-html-attributed-text.patch` | Expose Etherpad's HTML conversion as attributed text so the adapter can merge revisions. |
-| `0008-editor-empty-list-items.patch` | Preserve empty list items in the editable Pad and Timeslider preview. |
+| `0007-html-attributed-text.patch` | Convert editor HTML to attributed text for merging revisions, preserving typed whitespace. |
+| `0008-editor-empty-list-items.patch` | Preserve empty list items and the original spaces in the editable Pad and Timeslider preview. |
 | `0009-embed-chinese-pdf-fonts.patch` | Use bundled Noto Sans SC in native PDF exports of Chinese text and retain inline separators. |
 | `0010-record-dopame-save-checkpoints.patch` | Record Dopame save IDs and checkpoint positions with revisions so a retried save can resume. |
