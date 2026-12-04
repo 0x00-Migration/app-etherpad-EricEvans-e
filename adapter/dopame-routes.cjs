@@ -631,6 +631,7 @@ module.exports = (app, settings) => {
       canEditPadSettings: !!serverSettings.enablePadWideSettings && firstAuthor === authorId,
       canDeletePad: firstAuthor === authorId,
       canDeleteWithoutToken: firstAuthor === authorId,
+      canDeleteWithToken: !serverSettings.requireAuthentication && !serverSettings.allowPadDeletionByAllUsers,
       options,
       enforceSettings: options.enforceSettings,
     })

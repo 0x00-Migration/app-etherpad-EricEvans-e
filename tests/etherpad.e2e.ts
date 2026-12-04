@@ -20,6 +20,9 @@ test('keeps settings editable and saves the latest changes after rapid toggles',
   await expect(window.getByRole('button', {name: '新建 Pad'})).toBeEnabled({timeout: 90000})
   await window.getByLabel('Pad 名称').fill(padId)
   await window.getByRole('button', {name: '新建 Pad'}).click()
+  const tokenField = window.locator('#deletion-token-value')
+  await expect(tokenField).toBeVisible()
+  const deletionToken = await tokenField.evaluate((element) => (element as HTMLInputElement).value)
   await acknowledgePadToken(window)
   await window.getByRole('button', {name: '设置'}).click()
   await expect(panel).toHaveCSS('transform', 'none')
@@ -87,6 +90,20 @@ test('keeps settings editable and saves the latest changes after rapid toggles',
   await expect(padLines).not.toBeChecked()
   await expect(padColors).not.toHaveClass(/is-checked/)
   await expect(padLines).not.toHaveClass(/is-checked/)
+
+  await window.getByRole('button', {name: '关闭设置'}).click()
+  await window.getByRole('button', {name: '返回首页'}).click()
+  await window.getByRole('button', {name: padId, exact: true}).click()
+  await window.getByRole('button', {name: '设置'}).click()
+  await expect(panel).toHaveCSS('transform', 'none')
+  await window.getByRole('button', {name: '使用删除令牌删除 Pad'}).click()
+  await expect(window.locator('#delete-token-entry')).toHaveValue('')
+  await window.getByRole('button', {name: '确认删除'}).click()
+  await expect(window.locator('#delete-pad-error')).toContainText('deletion token is invalid')
+  await window.locator('#delete-token-entry').fill(deletionToken)
+  await window.getByRole('button', {name: '确认删除'}).click()
+  await expect(window.locator('#home-panel')).toBeVisible()
+  await expect(window.getByRole('button', {name: padId, exact: true})).toHaveCount(0)
 })
 
 test('selects and replaces part of the Pad name with the mouse', async ({app}) => {
@@ -512,13 +529,8 @@ test('creates, formats, replays and exports a pad', {timeout: 180000}, async ({a
   await window.getByRole('button', {name: '返回首页'}).click()
   await window.getByRole('button', {name: padId}).click()
   await expect(window.getByRole('heading', {name: padId})).toBeVisible()
-  const reopenedChatState = await window.locator('body').evaluate(() => ({
-    chatHidden: document.querySelector('#chat-panel')?.hasAttribute('hidden'),
-    chatOpen: document.querySelector('#chat-toggle')?.getAttribute('aria-expanded'),
-    settings: localStorage.getItem('etherpad.user-settings'),
-  }))
-  assert.equal(reopenedChatState.chatHidden, false, JSON.stringify(reopenedChatState))
   await expect(window.locator('#chat-panel')).toBeVisible()
+  await expect(window.locator('#chat-toggle')).toHaveAttribute('aria-expanded', 'true')
   await window.getByRole('button', {name: '设置'}).click()
   await expect(window.locator('#settings-panel')).toHaveCSS('transform', 'none')
   await window.locator('#setting-chat-users').check()

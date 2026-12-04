@@ -159,6 +159,7 @@ const state = {
   readOnlyId: null,
   shareReadOnlyId: null,
   deletionToken: null,
+  canDeleteWithToken: false,
   canEditPadSettings: false,
   padWideSettingsEnabled: false,
   padSettings: null,
@@ -461,7 +462,7 @@ function fillSettingsForm(padSettings) {
   setHidden($('#pad-settings-title').parentElement, !state.padWideSettingsEnabled)
   setHidden($('#delete-pad-section'), state.readOnlyId != null)
   setHidden($('#delete-pad'), !state.canDeletePad)
-  setHidden($('#delete-pad-with-token'), state.deletionToken == null)
+  setHidden($('#delete-pad-with-token'), !state.canDeleteWithToken)
 }
 
 async function readPadSettings({populate = false} = {}) {
@@ -476,6 +477,7 @@ async function readPadSettings({populate = false} = {}) {
   state.canEditPadSettings = settings.canEditPadSettings
   state.padWideSettingsEnabled = settings.enablePadWideSettings
   state.canDeletePad = settings.canDeletePad
+  state.canDeleteWithToken = settings.canDeleteWithToken
   state.padSettings = settings.options
   if (populate || wasEnforced || isEnforced) applyViewSettings(effectiveViewSettings())
   if (populate || !settingsPanel.hidden) fillSettingsForm(state.padSettings)
@@ -918,6 +920,7 @@ async function openPad(padId, {readOnlyId = null, deletionToken = null, editKey 
   readOnlyId = access.readOnlyId
   state.readOnlyId = readOnlyId
   state.deletionToken = deletionToken
+  state.canDeleteWithToken = false
   const pad = await request(`/dopame/api/pads/${encodeURIComponent(name)}`, {accessReadOnlyId: readOnlyId})
   state.updatesController?.abort()
   stopTimesliderPlayback()
@@ -993,7 +996,7 @@ async function openPad(padId, {readOnlyId = null, deletionToken = null, editKey 
     applyViewSettings(effectiveViewSettings())
   }
   setHidden($('#delete-pad'), !!state.readOnlyId || !state.canDeletePad)
-  setHidden($('#delete-pad-with-token'), !!state.readOnlyId || state.deletionToken == null)
+  setHidden($('#delete-pad-with-token'), !!state.readOnlyId || !state.canDeleteWithToken)
   if (!state.readOnlyId) {
     state.presenceTimer = setInterval(() => {
       void sendPresence().then(refreshParticipants).catch((error) => console.warn('Could not refresh participants:', error.message))
@@ -2903,14 +2906,17 @@ $('#delete-pad-with-token').addEventListener('click', () => {
 })
 $('#cancel-delete-pad').addEventListener('click', () => { setHidden($('#delete-confirm-modal'), true) })
 $('#confirm-delete-pad').addEventListener('click', async () => {
-  const token = $('#delete-token-entry-label').hidden ? null : $('#delete-token-entry').value
+  const usingToken = !$('#delete-token-entry-label').hidden
+  const token = $('#delete-token-entry').value.trim()
   try {
     await request(padUrl('/delete'), {
-      method: token ? 'POST' : 'DELETE',
-      body: JSON.stringify({...identity(), ...(token ? {token} : {})}),
+      method: usingToken ? 'POST' : 'DELETE',
+      body: JSON.stringify({...identity(), ...(usingToken ? {token} : {})}),
     })
     clearInterval(state.presenceTimer)
     state.updatesController?.abort()
+    localStorage.setItem(scopedStorageKey('etherpad.recent'), JSON.stringify(recentPads().filter((id) => id !== state.padId)))
+    if (sharedServer) localStorage.removeItem(scopedStorageKey(`etherpad.share-edit.${state.padId}`))
     state.padId = null
     setHidden($('#delete-confirm-modal'), true)
     setHidden(editorPanel, true)
