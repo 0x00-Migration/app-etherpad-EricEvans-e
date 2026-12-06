@@ -73,8 +73,9 @@ test('builds a relocatable Etherpad archive for this platform', async () => {
     }
     const appScript = await fs.readFile(path.join(path.dirname(packageDir), 'etherpad-ui', 'app.js'), 'utf8')
     const languageSource = await fs.readFile(new URL('../src/ui-language.js', import.meta.url), 'utf8')
+    const revisionDiffSource = await fs.readFile(new URL('../src/revision-diff.cjs', import.meta.url), 'utf8')
     const appSource = await fs.readFile(new URL('../src/main.js', import.meta.url), 'utf8')
-    assert.equal(appScript, `${languageSource.trimEnd()}\n\n${appSource}`)
+    assert.equal(appScript, [languageSource, revisionDiffSource, appSource].map((source) => source.trimEnd()).join('\n\n'))
     const html = await fs.readFile(path.join(path.dirname(packageDir), 'etherpad-ui', 'index.html'), 'utf8')
     const css = await fs.readFile(path.join(path.dirname(packageDir), 'etherpad-ui', 'app.css'), 'utf8')
     const sourceHtml = await fs.readFile(new URL('../index.html', import.meta.url), 'utf8')

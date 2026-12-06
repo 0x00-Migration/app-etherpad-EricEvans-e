@@ -108,11 +108,29 @@
           </div>
           <span id="revision-label" class="timeslider-timer" aria-live="polite">暂无历史版本</span>
           <label class="timeslider-option"><input id="timeslider-show-authors" type="checkbox" checked>作者颜色</label>
+          <button id="open-revision-comparison" type="button" aria-controls="revision-comparison" aria-expanded="false">对比修订</button>
         </div>
         <main class="editor-layout timeslider-editor-layout">
           <ol id="timeslider-line-numbers" class="line-numbers" aria-label="行号" aria-hidden="true"><li>1</li></ol>
           <div id="revision-preview" class="document-editor revision-preview" aria-label="历史修订内容" aria-live="polite"></div>
         </main>
+        <section id="revision-comparison" class="revision-comparison is-hidden" aria-labelledby="revision-comparison-title" hidden>
+          <div class="revision-comparison-heading">
+            <h2 id="revision-comparison-title">历史版本对比</h2>
+            <button id="close-revision-comparison" type="button">关闭对比</button>
+          </div>
+          <form id="revision-comparison-form" class="revision-comparison-form">
+            <label class="timeslider-option" for="base-revision">基准版本<input id="base-revision" type="number" min="1" step="1" required></label>
+            <label class="timeslider-option" for="comparison-revision">对比版本<input id="comparison-revision" type="number" min="1" step="1" required></label>
+            <button type="submit">开始对比</button>
+          </form>
+          <p id="revision-comparison-status" role="status"></p>
+          <table class="revision-diff-table" aria-label="逐行差异">
+            <thead><tr><th scope="col">基准行</th><th scope="col">对比行</th><th scope="col">变化</th><th scope="col">正文</th></tr></thead>
+            <tbody id="revision-diff-rows"></tbody>
+          </table>
+          <button id="revision-diff-load-more" type="button" class="quiet is-hidden" hidden>加载更多对比行</button>
+        </section>
       </section>
 
       <section id="timeslider-settings" class="subpanel floating-panel is-hidden" aria-labelledby="timeslider-settings-title">
@@ -210,7 +228,7 @@
         <div class="subpanel deletion-token-card">
           <h2 id="deletion-token-title">保存 Pad 删除令牌</h2>
           <p>如果你丢失浏览器会话或更换设备，这是删除此 Pad 的唯一方式。此令牌只会在这里显示一次，请妥善保存。</p>
-          <div class="copy-field"><input id="deletion-token-value" readonly><button id="copy-deletion-token" type="button">复制</button></div>
+          <div class="copy-field"><input id="deletion-token-value" aria-label="删除令牌" readonly><button id="copy-deletion-token" type="button">复制</button></div>
           <span id="deletion-token-copy-status" role="status"></span>
           <button id="deletion-token-ack" class="primary" type="button">我已保存</button>
         </div>

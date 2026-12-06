@@ -240,11 +240,15 @@ module.exports = (app, settings) => {
   app.use('/editor-fonts', express.static(path.join(uiRoot, 'fonts')))
 
   route(app, 'post', '/dopame/api/pads', async (req, res) => {
-    const padId = req.body?.padId
+    const {padId, initialHtml} = req.body || {}
     if (!validPadId(padId)) throw new Error('Pad 名称仅支持 1–64 位字母、数字、下划线和连字符')
+    if (initialHtml !== undefined && (typeof initialHtml !== 'string' || initialHtml.length > 1_000_000)) {
+      throw new Error('Pad HTML is missing or too large')
+    }
     const authorId = await authorFor(req.body)
     const result = await writePad(padId, async () => {
       if (await pads.doesPadExist(padId)) {
+        if (initialHtml !== undefined) return {conflict: true}
         if (!sharedAccess) return {created: false, deletionToken: null}
         const pad = await pads.getPad(padId)
         if (await pad.getRevisionAuthor(0) !== authorId) throw new Error('Open this Pad using its share link')
@@ -252,11 +256,29 @@ module.exports = (app, settings) => {
         return {created: false, deletionToken: null, editKey}
       }
       const {deletionToken} = await api.createPad(padId, '', authorId)
-      const editKey = await sharedAccess?.issueEditKey(padId)
-      return {created: true, deletionToken, editKey}
+      try {
+        if (initialHtml !== undefined) {
+          const pad = await pads.getPad(padId)
+          const base = pad.atext
+          const next = await collectEditedText(pad, initialHtml, authorId)
+          const edit = makePatch({base, next, pool: pad.pool, changeset, AttributeMap, Builder})
+          await pad.appendRevision(changeset.checkRep(edit), authorId)
+        }
+        const editKey = await sharedAccess?.issueEditKey(padId)
+        return {created: true, deletionToken, editKey}
+      } catch (error) {
+        if (initialHtml !== undefined) await api.deletePad(padId, deletionToken ?? undefined)
+        throw error
+      }
     })
+    if (result.conflict) return res.status(409).json({error: 'A Pad with this name already exists'})
     const snapshotValue = await snapshot(padId)
-    res.status(result.created ? 201 : 200).json({...snapshotValue, deletionToken: result.deletionToken, editKey: result.editKey})
+    res.status(result.created ? 201 : 200).json({
+      ...snapshotValue,
+      created: result.created,
+      deletionToken: result.deletionToken,
+      editKey: result.editKey,
+    })
   })
 
   route(app, 'get', '/dopame/api/pads/:padId/access', async (req, res) => {
@@ -822,6 +844,14 @@ module.exports = (app, settings) => {
     if (!await pads.doesPadExist(padId)) throw new Error('Pad does not exist')
     const pad = await pads.getPad(padId)
     if (revision > pad.getHeadRevisionNumber()) throw new Error('Revision does not exist')
+    if (req.query.lines === '1') {
+      const {text, attribs} = await pad.getInternalRevisionAText(revision)
+      const attributes = changeset.splitAttributionLines(attribs, text)
+      const lines = changeset.splitTextLines(text).map((line, index) => {
+        return _analyzeLine(line.slice(0, -1), attributes[index], pad.pool).text
+      })
+      return res.json({lines})
+    }
     const includeAuthors = req.query.authors === '1'
     const [atext, record, colors] = await Promise.all([
       pad.getInternalRevisionAText(revision),

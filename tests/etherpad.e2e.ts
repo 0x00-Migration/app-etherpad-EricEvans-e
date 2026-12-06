@@ -10,6 +10,15 @@ async function acknowledgePadToken(window: AppWindow) {
   await expect(window.locator('#deletion-token-modal')).toBeHidden()
 }
 
+async function waitUntilPadCanBeCreated(window: AppWindow) {
+  const createButton = window.getByRole('button', {name: '新建 Pad', exact: true})
+  await expect.poll(() => createButton.evaluate(async (button) => {
+    if ((button as HTMLButtonElement).disabled) return false
+    const response = await fetch('/health', {signal: AbortSignal.timeout(5000)}).catch(() => null)
+    return response?.ok === true
+  }), {timeout: 150000}).toBe(true)
+}
+
 test('keeps settings editable and saves the latest changes after rapid toggles', async ({app}) => {
   const window = app!
   const padId = 'settings-toggle-qa'
@@ -1055,6 +1064,85 @@ test('keeps the insertion point on the intended blank line', async ({app}) => {
   assert.equal(text.trimEnd(), 'ALPHA\nINSERTED\n\n\nOMEGA')
 })
 
+test('moves to document boundaries with Control+Home and Control+End', async ({app}) => {
+  const window = app!
+  const editor = window.getByRole('textbox', {name: '文档正文'})
+  const sync = window.locator('#sync-status')
+  const padId = 'document-boundaries-qa'
+  await waitUntilPadCanBeCreated(window)
+  await window.locator('#pad-name').fill(padId)
+  await window.getByRole('button', {name: '新建 Pad'}).click()
+  await acknowledgePadToken(window)
+
+  const lines = ['ALPHA', '', ...Array.from({length: 45}, (_, i) => `Line ${i + 1}`), 'OMEGA']
+  await editor.evaluate(async (_area, {padId, lines}) => {
+    const path = `/dopame/api/pads/${padId}`
+    const {revisionCount} = await fetch(path).then((response) => response.json())
+    const response = await fetch(path, {
+      method: 'PUT',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({html: lines.join('<br>'), baseRevision: revisionCount - 1,
+        mapper: 'document-boundaries-test', name: 'Boundary test author'}),
+    })
+    if (!response.ok) throw new Error(await response.text())
+  }, {padId, lines})
+  const text = lines.join('')
+  await expect.poll(() => editor.evaluate((area) => area.textContent)).toBe(text)
+  await editor.evaluate((area) => {
+    area.focus()
+    const firstText = document.createTreeWalker(area, NodeFilter.SHOW_TEXT).nextNode()!
+    getSelection()!.collapse(firstText, 2)
+  })
+  const selection = () => editor.evaluate((area) => {
+    const {anchorNode, anchorOffset, focusNode, focusOffset} = getSelection()!
+    const offsetOf = (node: Node | null, offset: number) => {
+      if (!node || !area.contains(node)) return -1
+      const before = document.createRange()
+      before.selectNodeContents(area)
+      before.setEnd(node, offset)
+      return before.toString().length
+    }
+    return [offsetOf(anchorNode, anchorOffset), offsetOf(focusNode, focusOffset)]
+  })
+  const scrollTop = () => editor.evaluate((area) => window.scrollY + area.parentElement!.scrollTop)
+  const focusIsVisible = () => editor.evaluate(() => {
+    const {focusNode, focusOffset} = getSelection()!
+    const caret = document.createRange()
+    caret.setStart(focusNode!, focusOffset)
+    caret.collapse(true)
+    const {top, bottom} = caret.getBoundingClientRect()
+    return top >= 0 && bottom <= window.innerHeight && bottom > top
+  })
+  await expect.poll(selection).toEqual([2, 2])
+  await window.keyboard.press('Control+End')
+  await expect.poll(selection).toEqual([text.length, text.length])
+  await expect.poll(scrollTop).toBeGreaterThan(0)
+  await expect.poll(focusIsVisible).toBe(true)
+  await window.keyboard.press('Control+Shift+Home')
+  await expect.poll(selection).toEqual([text.length, 0])
+  await expect.poll(scrollTop).toBe(0)
+  await window.keyboard.press('Control+Home')
+  await expect.poll(selection).toEqual([0, 0])
+  await window.keyboard.press('Control+Shift+End')
+  await expect.poll(selection).toEqual([0, text.length])
+  await window.keyboard.press('Control+End')
+  await expect.poll(selection).toEqual([text.length, text.length])
+  await window.keyboard.press('Enter')
+  await expect.poll(() => window.locator('#editor-caret').evaluate((caret) => {
+    const {top, bottom} = caret.getBoundingClientRect()
+    return top >= 0 && bottom <= window.innerHeight && bottom > top
+  })).toBe(true)
+  await window.keyboard.type('APPENDED')
+  await expect(sync).toHaveAttribute('data-state', 'ready')
+  const saved = () => editor.evaluate(async (_area, id) => {
+    const response = await fetch(`/dopame/api/pads/${id}/export/text`)
+    if (!response.ok) throw new Error(await response.text())
+    return response.text()
+  }, padId)
+  await expect.poll(saved).toBe([...lines, 'APPENDED', ''].join('\n'))
+  await expect.poll(focusIsVisible).toBe(true)
+})
+
 test('inserts physical Space keys as text and Enter as a line break', async ({app}) => {
   const window = app!
   const editor = window.locator('#editor')
@@ -1284,6 +1372,147 @@ test('opens Pad settings and shares the selected Timeslider revision', async ({a
     await expect(preview).toHaveText('First shared revision')
     await expect(editor).toHaveAttribute('contenteditable', mode)
   }
+})
+
+test('compares selected history revisions line by line', async ({app}) => {
+  const window = app!
+  const editor = window.locator('#editor')
+  const slider = window.locator('#revision-slider')
+  const padId = `revision-compare-${Date.now().toString(36)}`
+  await waitUntilPadCanBeCreated(window)
+  await window.getByLabel('Pad 名称').fill(padId)
+  await window.getByRole('button', {name: '新建 Pad'}).click()
+  await acknowledgePadToken(window)
+  await editor.fill('议题一')
+  await window.keyboard.press('Enter')
+  await window.keyboard.type('旧预算')
+  await window.keyboard.press('Enter')
+  await window.keyboard.type('保留项')
+  await expect(window.locator('#sync-status')).toHaveAttribute('data-state', 'ready')
+  await editor.click()
+  await window.keyboard.press('ControlOrMeta+a')
+  await window.keyboard.type('议题一')
+  await window.keyboard.press('Enter')
+  await window.keyboard.type('新预算')
+  await window.keyboard.press('Enter')
+  await window.keyboard.type('保留项')
+  await window.keyboard.press('Enter')
+  await window.keyboard.type('新增议题')
+  await expect(window.locator('#sync-status')).toHaveAttribute('data-state', 'ready')
+  const revisions = await window.locator('body').evaluate(async (_body, id) => {
+    const timeline = await fetch(`/dopame/api/pads/${id}/timeslider`).then((response) => response.json())
+    return Promise.all(Array.from({length: timeline.revision + 1}, async (_, revision) => {
+      const value = await fetch(`/dopame/api/pads/${id}/revisions/${revision}`).then((response) => response.json())
+      return value.text
+    }))
+  }, padId)
+  const baseRevisionIndex = revisions.findIndex((text) => {
+    return text.includes('议题一') && text.includes('旧预算') && text.includes('保留项') && !text.includes('新预算')
+  })
+  const targetRevisionIndex = revisions.findLastIndex((text) => {
+    return text.includes('议题一') && text.includes('新预算') && text.includes('保留项') && text.includes('新增议题')
+  })
+  assert.ok(baseRevisionIndex >= 0, 'the saved history should include the baseline text')
+  assert.ok(targetRevisionIndex > baseRevisionIndex, 'the saved history should include a later edited version')
+  await window.getByRole('button', {name: '打开历史版本'}).click()
+
+  await window.getByRole('button', {name: '对比修订'}).click()
+  const comparison = window.getByRole('region', {name: '历史版本对比'})
+  await expect(comparison).toBeVisible()
+  await window.getByLabel('基准版本').fill(String(baseRevisionIndex + 1))
+  await window.getByLabel('对比版本').fill(String(targetRevisionIndex + 1))
+  await window.getByRole('button', {name: '开始对比'}).click()
+  const rows = comparison.getByRole('row')
+  await expect(rows).toHaveCount(6)
+  await expect(rows.filter({hasText: '旧预算'})).toContainText('删除')
+  await expect(rows.filter({hasText: '新预算'})).toContainText('新增')
+  await expect(rows.nth(4)).toContainText('未更改')
+  await expect(rows.filter({hasText: '新增议题'})).toContainText('新增')
+  await expect(slider).toHaveJSProperty('value', String(targetRevisionIndex))
+
+  await comparison.getByRole('button', {name: '关闭对比'}).click()
+  await expect(comparison).toBeHidden()
+  await window.getByRole('button', {name: '返回实时 Pad'}).click()
+  await expect(editor).toContainText('新增议题')
+  await expect(slider).toHaveJSProperty('value', String(targetRevisionIndex))
+})
+
+test('dispatches Etherpad actions for creation, history, export and chat', {timeout: 300000}, async ({app, acde}) => {
+  const window = app!
+  const padId = `action-qa-${Date.now().toString(36)}`
+  await waitUntilPadCanBeCreated(window)
+
+  const created = await acde.action('etherpad', 'create_formatted_pad', {
+    padId,
+    text: '总管创建的议题\n* 第二项  保留空格',
+    boldFirstLine: true,
+    listType: 'unordered',
+  })
+  assert.ok(created.ok, JSON.stringify(created))
+  assert.equal(created.output.padId, padId)
+  assert.equal(created.output.deletionTokenMustBeSaved, true)
+  await acknowledgePadToken(window)
+  const editor = window.locator('#editor')
+  await expect(editor.locator('ul li strong')).toHaveText('总管创建的议题')
+  await expect(editor.locator('ul li').nth(1)).toContainText('* 第二项')
+  const lines = await window.locator('body').evaluate(async (_body, {padId, revision}) => {
+    const response = await fetch(`/dopame/api/pads/${padId}/revisions/${revision - 1}?lines=1`)
+    return (await response.json()).lines
+  }, {padId, revision: created.output.revision})
+  assert.deepEqual(lines, ['总管创建的议题', '* 第二项  保留空格'])
+  const duplicate = await acde.action('etherpad', 'create_formatted_pad', {padId, text: '不应覆盖'})
+  expect(duplicate).toMatchObject({error: {code: 'pad_exists'}})
+  await expect(editor.locator('ul li strong')).toHaveText('总管创建的议题')
+
+  const compared = await acde.action('etherpad', 'compare_pad_revisions', {
+    padId,
+    baseRevision: 1,
+    comparisonRevision: created.output.revision,
+  })
+  assert.ok(compared.ok)
+  assert.equal(compared.output.padId, padId)
+  assert.ok(compared.output.added >= 2)
+  await expect(window.getByRole('region', {name: '历史版本对比'})).toBeVisible()
+
+  const exported = await acde.action('etherpad', 'export_pad', {
+    padId,
+    format: 'text',
+    revision: created.output.revision,
+  })
+  assert.ok(exported.ok)
+  const exportedText = await window.locator('body').evaluate(async (_body, filename) => {
+    const {fs} = await import('acde:fs')
+    return (await fs.readText('downloads', filename as string)).text
+  }, exported.output.filename)
+  assert.match(exportedText, /总管创建的议题/)
+  assert.match(exportedText, /第二项  保留空格/)
+
+  const chat = await acde.action('etherpad', 'send_pad_chat_message', {
+    padId,
+    text: '来自总管动作的消息',
+  })
+  assert.ok(chat.ok)
+  await window.getByRole('button', {name: '返回实时 Pad'}).click()
+  await window.getByRole('button', {name: /打开聊天/}).click()
+  await expect(window.locator('#chat-messages')).toContainText('来自总管动作的消息')
+
+  const opened = await acde.action('etherpad', 'play_pad_history', {padId, revision: 1, endRevision: created.output.revision})
+  assert.ok(opened.ok)
+  assert.equal(opened.output.revision, created.output.revision)
+  await expect(window.locator('#revision-preview')).toContainText('第二项')
+
+  const readonlyPath = await window.locator('body').evaluate(async (_body, id) => {
+    const response = await fetch(`/dopame/api/pads/${id}/share`)
+    return '/read-only/' + (await response.json()).readOnlyId
+  }, padId)
+  await window.getByRole('button', {name: '返回实时 Pad'}).click()
+  await window.getByRole('button', {name: '返回首页'}).click()
+  await window.getByRole('textbox', {name: 'Pad 名称', exact: true}).fill(readonlyPath)
+  await window.getByRole('button', {name: '打开分享链接'}).click()
+  await expect(editor).toHaveAttribute('contenteditable', 'false')
+  expect(await acde.action('etherpad', 'play_pad_history', {padId: padId + '-missing', revision: 1})).toHaveProperty('error')
+  expect(await acde.action('etherpad', 'send_pad_chat_message', {padId, text: '应拒绝只读写入'})).toHaveProperty('error')
+  await expect(editor).toHaveAttribute('contenteditable', 'false')
 })
 
 test('applies playback speed to the pending revision and remembers it after reopening', async ({app}) => {

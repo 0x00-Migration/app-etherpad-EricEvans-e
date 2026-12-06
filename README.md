@@ -53,7 +53,7 @@ bun install --frozen-lockfile
 bun run prepare:runtime
 acdev check --platform linux
 acdev build
-node --test tests/backend-data.test.mjs tests/prepare-etherpad.test.mjs tests/pad-update-signal.test.mjs tests/shared-access.test.cjs
+node --test tests/backend-data.test.mjs tests/prepare-etherpad.test.mjs tests/pad-update-signal.test.mjs tests/shared-access.test.cjs tests/revision-diff.test.mjs
 acdev test tests/etherpad.e2e.ts --bail --timeout 180000
 ```
 
@@ -78,6 +78,8 @@ GitHub Actions 使用 acdev 1.2.3 运行 Linux 配置检查、打包、Node.js �
 稳定镜像实测通过五项核心功能。另核对了行尾空格、关闭首个窗口后继续保存，以及关闭所有窗口后重新打开 Pad 并恢复正文和聊天。[验证记录](docs/architecture.md#20261203-稳定镜像)
 
 ## 新功能
+
+- **历史版本对比。** Etherpad 上游提供 `createDiffHTML` API。Dopame 版在 Timeslider 新增双修订逐行对比界面。点「对比修订」，输入界面显示的两个修订编号，再点「开始对比」。例如先保存一行「旧预算」，再把它改成「新预算」并另起一行写「新增议题」。以第一版为基准，表格应显示 1 行删除和 2 行新增。两列行号分别对应原版本和目标版本。对比只读取历史正文，可关闭对比并继续回放。[操作步骤](docs/user-guide.md#对比两个历史版本)
 
 在文档正文中，`Ctrl/Cmd+Shift+D` 复制整行，`Ctrl/Cmd+Shift+K` 删除整行，`Ctrl/Cmd+5` 切换删除线。用 `Ctrl/Cmd+Shift+L` 切换无序列表，`Ctrl/Cmd+Shift+N` 切换有序列表，`Tab` 和 `Shift+Tab` 调整缩进。`Ctrl/Cmd+S` 保存当前修订并留在编辑页。
 
@@ -112,8 +114,18 @@ ETHERPAD_SHARED_PORT=9001 \
 
 ## 总管
 
-- Pad 名称、文档编辑区、加粗与列表按钮、历史滑块、导出按钮、聊天输入框都有可访问名称或对应的原生语义角色。
-- 五项验收均可通过界面操作。`open-pad` 用于窗口间传递 Pad 名称，应用暂未声明总管调用功能。
+Pad 名称、编辑区、格式按钮、时间滑块、导出按钮和聊天控件均提供可访问名称或原生语义。应用在 `acde.config.jsonc` 声明以下动作，页面用 `acde:actions` 注册处理器。修订编号与 Timeslider 一致，从 1 开始。
+
+| 动作 | 示例参数 | 预期结果 |
+| --- | --- | --- |
+| `create_formatted_pad` | `{"padId":"score-demo","text":"议题一\n旧预算","boldFirstLine":true,"listType":"unordered"}` | 新建两项无序列表，首项加粗。返回修订编号，页面提示保存删除令牌。 |
+| `open_pad_in_second_window` | `{"padId":"score-demo"}` | 在 Dopame 桌面打开同一 Pad 的第二个窗口。两边输入后可在对端看到改动。 |
+| `play_pad_history` | `{"padId":"score-demo","revision":1,"endRevision":3}` | 当文档有至少 3 个修订时，从第 1 个修订逐条播放至第 3 个。省略 `endRevision` 时定位到一个修订。 |
+| `export_pad` | `{"padId":"score-demo","format":"html"}` | 在系统 Downloads 目录生成 HTML 文件并返回文件名。用 `"format":"text"` 导出 TXT。指定 `revision` 可选历史版本。 |
+| `send_pad_chat_message` | `{"padId":"score-demo","text":"已同步本次议题"}` | 发送消息，另一窗口展开聊天可查看。 |
+| `compare_pad_revisions` | `{"padId":"score-demo","baseRevision":2,"comparisonRevision":3}` | 打开逐行对比，返回新增、删除和未更改的行数。用实际保存过的两个修订编号。 |
+
+在本地 Dopame 测试虚拟机运行 `acdev action etherpad play_pad_history '{"padId":"score-demo","revision":1}' --session vm`，可检查系统处理器的返回结果。调用沿用当前 Pad 的访问权限。创建遇到同名 Pad 会返回 `pad_exists`，发送聊天会追加消息，导出会新建带时间戳的文件。回放、对比和打开窗口读取已有 Pad。
 
 ## AI 工具
 

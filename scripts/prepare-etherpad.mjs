@@ -136,10 +136,11 @@ async function prepare() {
   for (const file of ['PlayfairDisplay.ttf', 'OFL-PlayfairDisplay.txt']) {
     await fs.copyFile(path.join(projectRoot, 'assets', 'editor-fonts', file), path.join(fonts, file))
   }
-  const [html, sourceCss, languageScript, appScript] = await Promise.all([
+  const [html, sourceCss, languageScript, revisionDiffScript, appScript] = await Promise.all([
     fs.readFile(path.join(projectRoot, 'index.html'), 'utf8'),
     fs.readFile(path.join(projectRoot, 'src', 'main.css'), 'utf8'),
     fs.readFile(path.join(projectRoot, 'src', 'ui-language.js'), 'utf8'),
+    fs.readFile(path.join(projectRoot, 'src', 'revision-diff.cjs'), 'utf8'),
     fs.readFile(path.join(projectRoot, 'src', 'main.js'), 'utf8'),
   ])
   const {code: css} = await upstreamRequire('esbuild').transform(sourceCss, {
@@ -151,7 +152,7 @@ async function prepare() {
   if (!html.includes(stylesheetLink)) throw new Error('Etherpad HTML stylesheet link was not found')
   await Promise.all([
     fs.writeFile(path.join(ui, 'index.html'), html.replace(stylesheetLink, `<style class="etherpad-app-styles" media="not all">${css}</style>`)),
-    fs.writeFile(path.join(ui, 'app.js'), `${languageScript.trimEnd()}\n\n${appScript}`),
+    fs.writeFile(path.join(ui, 'app.js'), [languageScript, revisionDiffScript, appScript].map((source) => source.trimEnd()).join('\n\n')),
   ])
 }
 

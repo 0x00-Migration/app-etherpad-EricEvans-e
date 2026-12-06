@@ -35,7 +35,7 @@ const listener = createServer((req, res) => {
     if (req.method === 'OPTIONS') return res.writeHead(204).end()
   }
   if (probe && req.method === 'GET') {
-    return res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({sharedPadProtocol: 1}))
+    return res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({sharedPadProtocol: 1, formattedPadCreation: true}))
   }
   server.emit('request', req, res)
 })

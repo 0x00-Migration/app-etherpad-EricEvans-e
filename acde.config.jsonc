@@ -9,7 +9,62 @@
   "entry": "/",
   "size": [1200, 820],
   "multiple": true,
-  "capabilities": {"fs": true, "open": ["etherpad"]},
+  "capabilities": {"fs": {"roots": ["downloads"]}, "open": ["etherpad"]},
+  "actions": [
+    {
+      "name": "create_formatted_pad",
+      "description": "新建并填入 Etherpad 文档。指定名称、正文、是否加粗首行和列表类型，返回新 Pad 的名称与修订号。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "padId": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$", "description": "尚未使用的 Pad 名称"},
+          "text": {"type": "string", "minLength": 1, "maxLength": 100000, "description": "文档正文，可包含换行"},
+          "boldFirstLine": {"type": "boolean", "description": "是否将首行加粗"},
+          "listType": {"type": "string", "enum": ["none", "unordered", "ordered"], "description": "将各行设为列表项，或保留普通段落"}
+        },
+        "required": ["padId", "text"],
+        "additionalProperties": false
+      },
+      "outputSchema": {"type": "object", "properties": {"padId": {"type": "string"}, "revision": {"type": "integer"}, "deletionTokenMustBeSaved": {"type": "boolean"}}, "required": ["padId", "revision", "deletionTokenMustBeSaved"]}
+    },
+    {
+      "name": "play_pad_history",
+      "description": "打开指定 Pad 的历史版本页并定位到指定修订。提供 endRevision 时逐条播放到该版本。修订编号从 1 开始。",
+      "inputSchema": {"type": "object", "properties": {"padId": {"type": "string"}, "revision": {"type": "integer", "minimum": 1}, "endRevision": {"type": "integer", "minimum": 1}}, "required": ["padId", "revision"], "additionalProperties": false},
+      "outputSchema": {"type": "object", "properties": {"padId": {"type": "string"}, "revision": {"type": "integer"}}, "required": ["padId", "revision"]},
+      "annotations": {"toolRisk": "readOnly"},
+      "longRunning": true
+    },
+    {
+      "name": "compare_pad_revisions",
+      "description": "在 Etherpad Timeslider 打开同一 Pad 的两个历史版本，显示逐行新增、删除和未更改内容。revision 编号从 1 开始。",
+      "inputSchema": {"type": "object", "properties": {"padId": {"type": "string"}, "baseRevision": {"type": "integer", "minimum": 1}, "comparisonRevision": {"type": "integer", "minimum": 1}}, "required": ["padId", "baseRevision", "comparisonRevision"], "additionalProperties": false},
+      "outputSchema": {"type": "object", "properties": {"padId": {"type": "string"}, "baseRevision": {"type": "integer"}, "comparisonRevision": {"type": "integer"}, "added": {"type": "integer"}, "removed": {"type": "integer"}, "unchanged": {"type": "integer"}}, "required": ["padId", "baseRevision", "comparisonRevision", "added", "removed", "unchanged"]},
+      "annotations": {"toolRisk": "readOnly"}
+    },
+    {
+      "name": "export_pad",
+      "description": "把指定 Pad 的 HTML 或纯文本实时正文或所选历史修订保存到用户的 Downloads 文件夹，并返回文件名。",
+      "inputSchema": {"type": "object", "properties": {"padId": {"type": "string"}, "format": {"type": "string", "enum": ["html", "text"]}, "revision": {"type": "integer", "minimum": 1}}, "required": ["padId", "format"], "additionalProperties": false},
+      "outputSchema": {"type": "object", "properties": {"filename": {"type": "string"}, "location": {"type": "string"}, "revision": {"type": ["integer", "null"]}}, "required": ["filename", "location", "revision"]},
+      "annotations": {"toolRisk": "risky"},
+      "longRunning": true
+    },
+    {
+      "name": "send_pad_chat_message",
+      "description": "向指定 Pad 的聊天发送一条消息，并返回保存的消息内容。",
+      "inputSchema": {"type": "object", "properties": {"padId": {"type": "string"}, "text": {"type": "string", "minLength": 1, "maxLength": 4000}}, "required": ["padId", "text"], "additionalProperties": false},
+      "outputSchema": {"type": "object", "properties": {"padId": {"type": "string"}, "text": {"type": "string"}}, "required": ["padId", "text"]},
+      "annotations": {"toolRisk": "risky"}
+    },
+    {
+      "name": "open_pad_in_second_window",
+      "description": "在新的 Etherpad 窗口中打开指定 Pad，供协作者并行查看和编辑。",
+      "inputSchema": {"type": "object", "properties": {"padId": {"type": "string"}}, "required": ["padId"], "additionalProperties": false},
+      "outputSchema": {"type": "object", "properties": {"padId": {"type": "string"}, "opened": {"type": "boolean"}}, "required": ["padId", "opened"]},
+      "annotations": {"toolRisk": "risky"}
+    }
+  ],
   "optional": [],
   "services": [],
   "requests": ["open-pad"],

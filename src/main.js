@@ -906,7 +906,23 @@ async function refreshPad(padId, controller) {
   }
 }
 
-async function openPad(padId, {readOnlyId = null, deletionToken = null, editKey = null} = {}) {
+let switchingPads = false
+
+async function openPad(padId, options = {}) {
+  if (switchingPads || state.composing) throw new Error(uiLanguage.get('请等待当前操作完成。'))
+  switchingPads = true
+  const previousEditable = editor.contentEditable
+  const previousController = state.updatesController
+  editor.contentEditable = 'false'
+  try {
+    await switchPad(padId, options)
+  } finally {
+    switchingPads = false
+    if (state.updatesController === previousController) editor.contentEditable = previousEditable
+  }
+}
+
+async function switchPad(padId, {readOnlyId = null, deletionToken = null, editKey = null} = {}) {
   const name = String(padId || '').trim()
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(name)) throw new Error(uiLanguage.get('Pad 名称仅支持 1–64 位字母、数字、下划线和连字符。'))
   if (state.padId === name && state.readOnlyId === readOnlyId) return
@@ -915,15 +931,16 @@ async function openPad(padId, {readOnlyId = null, deletionToken = null, editKey 
   const access = await request(`/dopame/api/pads/${encodeURIComponent(name)}/access?id=${encodeURIComponent(name)}${readOnlyId ? `&readOnlyId=${encodeURIComponent(readOnlyId)}` : ''}`, {
     accessReadOnlyId: readOnlyId, accessEditKey,
   })
+  readOnlyId = access.readOnlyId
+  const pad = await request(`/dopame/api/pads/${encodeURIComponent(name)}`, {accessReadOnlyId: readOnlyId, accessEditKey})
   if (!readOnlyId) rememberSharedEditKey(name, accessEditKey)
   await leavePresence()
-  readOnlyId = access.readOnlyId
   state.readOnlyId = readOnlyId
   state.deletionToken = deletionToken
   state.canDeleteWithToken = false
-  const pad = await request(`/dopame/api/pads/${encodeURIComponent(name)}`, {accessReadOnlyId: readOnlyId})
   state.updatesController?.abort()
   stopTimesliderPlayback()
+  closeRevisionComparison()
   state.padId = name
   editor.contentEditable = String(!state.readOnlyId)
   editor.setAttribute('aria-readonly', String(!!state.readOnlyId))
@@ -1013,11 +1030,10 @@ async function openPad(padId, {readOnlyId = null, deletionToken = null, editKey 
     document.body.removeAttribute('data-pad-id')
     history.replaceState({etherpadPadId: name, etherpadView: 'live'}, '', desktopPadPath(`/#${hash}`))
   }
-  if (state.deletionToken && !localStorage.getItem(scopedStorageKey(`etherpad.deletion-token-shown.${name}`))) {
-    $('#deletion-token-value').value = state.deletionToken
-    $('#deletion-token-copy-status').textContent = ''
-    setHidden($('#deletion-token-modal'), false)
-  }
+  const showDeletionToken = !!state.deletionToken && !localStorage.getItem(scopedStorageKey(`etherpad.deletion-token-shown.${name}`))
+  $('#deletion-token-value').value = showDeletionToken ? state.deletionToken : ''
+  $('#deletion-token-copy-status').textContent = ''
+  setHidden($('#deletion-token-modal'), !showDeletionToken)
 }
 
 // On first launch the bundled dependency archive is expanded into app data.
@@ -1039,7 +1055,7 @@ async function waitForBackend() {
   uiLanguage.text(homeError, '连接 Etherpad 超时，请重新打开应用。')
 }
 
-void waitForBackend()
+const backendReady = waitForBackend()
 
 function readOnlyPadPath(readOnlyId) {
   return `/read-only/${encodeURIComponent(readOnlyId)}`
@@ -1193,6 +1209,7 @@ async function finishSaving({waitForServerEdit = true} = {}) {
 }
 
 $('#new-pad').addEventListener('click', async () => {
+  if (switchingPads) return
   try { await finishSaving() }
   catch (error) { syncStatus.textContent = error.message; return }
   state.updatesController?.abort()
@@ -1595,10 +1612,12 @@ function verticalCaretPoint(selection, rows, current, direction) {
 }
 
 function moveEditorCaretWithKey(event) {
-  const vertical = event.key === 'ArrowUp' || event.key === 'ArrowDown'
-  if (!vertical) verticalCaretGoal = null
-  if (event.ctrlKey || event.metaKey || event.altKey) return false
   const key = event.key
+  const vertical = key === 'ArrowUp' || key === 'ArrowDown'
+  if (!vertical) verticalCaretGoal = null
+  const lineBoundary = key === 'Home' || key === 'End'
+  const documentBoundary = event.ctrlKey && lineBoundary
+  if (event.metaKey || event.altKey || (event.ctrlKey && !documentBoundary)) return false
   if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(key)) return false
   const selection = getSelection()
   if (!selection.rangeCount || !editor.contains(selection.focusNode)) return false
@@ -1628,7 +1647,8 @@ function moveEditorCaretWithKey(event) {
       if (!row) return false
       offset = forward ? 0 : caretRowText(row).length
     }
-  } else if (key === 'Home' || key === 'End') {
+  } else if (lineBoundary) {
+    if (documentBoundary) row = forward ? rows.at(-1) : rows[0]
     offset = forward ? caretRowText(row).length : 0
   } else {
     point = verticalCaretPoint(selection, rows, current, forward ? 1 : -1)
@@ -1639,6 +1659,10 @@ function moveEditorCaretWithKey(event) {
   point ??= rowPointAt(row, offset)
   if (event.shiftKey) selection.setBaseAndExtent(selection.anchorNode, selection.anchorOffset, point.node, point.offset)
   else selection.collapse(point.node, point.offset)
+  if (documentBoundary) {
+    editorLayout.scrollTop = forward ? editorLayout.scrollHeight : 0
+    window.scrollTo(0, forward ? document.documentElement.scrollHeight : 0)
+  }
   rememberSelection()
   scheduleEditorCaret()
   return true
@@ -2240,11 +2264,173 @@ $('#open-history').addEventListener('click', async () => {
   catch (error) { showPadError(error) }
 })
 revisionSlider.addEventListener('input', () => {
+  if (!comparisonPanel.hidden) closeRevisionComparison()
   if (state.timesliderPlayback) stopTimesliderPlayback()
   void loadRevision(Number(revisionSlider.value))
 })
 
 let savedRevisions = new Set()
+const revisionDiff = globalThis.etherpadRevisionDiff.diffLines
+const comparisonPanel = $('#revision-comparison')
+const comparisonBaseInput = $('#base-revision')
+const comparisonTargetInput = $('#comparison-revision')
+const comparisonStatus = $('#revision-comparison-status')
+const comparisonRows = $('#revision-diff-rows')
+const comparisonLoadMore = $('#revision-diff-load-more')
+const comparisonButton = $('#open-revision-comparison')
+const comparisonForm = $('#revision-comparison-form')
+const comparisonSubmit = comparisonForm.querySelector('button[type=submit]')
+const historyPreviewLayout = revisionPreview.parentElement
+let comparisonRequest
+let currentRevisionDiff = []
+let visibleRevisionDiffRows = 200
+
+function renderRevisionComparison() {
+  const leftRevision = Number(comparisonBaseInput.value) - 1
+  const rightRevision = Number(comparisonTargetInput.value) - 1
+  const rows = currentRevisionDiff.slice(0, visibleRevisionDiffRows)
+  let leftLine = 0
+  let rightLine = 0
+  comparisonRows.replaceChildren()
+
+  for (const operation of rows) {
+    const row = document.createElement('tr')
+    const leftNumber = document.createElement('td')
+    const rightNumber = document.createElement('td')
+    const change = document.createElement('td')
+    const content = document.createElement('td')
+    let changeLabel
+    if (operation.type === 'equal') {
+      leftNumber.textContent = String(++leftLine)
+      rightNumber.textContent = String(++rightLine)
+      changeLabel = '未更改'
+    } else if (operation.type === 'removed') {
+      leftNumber.textContent = String(++leftLine)
+      rightNumber.textContent = '—'
+      changeLabel = '删除'
+    } else {
+      leftNumber.textContent = '—'
+      rightNumber.textContent = String(++rightLine)
+      changeLabel = '新增'
+    }
+    row.classList.add(operation.type)
+    uiLanguage.text(change, changeLabel)
+    content.textContent = operation.text || uiLanguage.get('空行')
+    row.append(leftNumber, rightNumber, change, content)
+    comparisonRows.append(row)
+  }
+
+  setHidden(comparisonLoadMore, visibleRevisionDiffRows >= currentRevisionDiff.length)
+  if (currentRevisionDiff.length && !currentRevisionDiff.some(({type}) => type !== 'equal')) {
+    uiLanguage.text(comparisonStatus, '两个版本的文本相同。')
+  } else {
+    const added = currentRevisionDiff.filter(({type}) => type === 'added').length
+    const removed = currentRevisionDiff.filter(({type}) => type === 'removed').length
+    uiLanguage.text(comparisonStatus, '修订 {0} 与 {1}：新增 {2} 行，删除 {3} 行。', leftRevision + 1, rightRevision + 1, added, removed)
+    if (visibleRevisionDiffRows < currentRevisionDiff.length) {
+      uiLanguage.text(comparisonStatus, '剩余 {0} 行可继续加载。', currentRevisionDiff.length - visibleRevisionDiffRows)
+    }
+  }
+}
+
+async function comparePadRevisions(baseRevision, targetRevision) {
+  const maximum = Number(revisionSlider.max)
+  if (!Number.isSafeInteger(baseRevision) || !Number.isSafeInteger(targetRevision) ||
+    baseRevision < 1 || targetRevision < 1 || baseRevision > maximum + 1 || targetRevision > maximum + 1) {
+    throw new Error(uiLanguage.get('请选择有效的修订编号。'))
+  }
+  comparisonRequest?.abort()
+  const controller = new AbortController()
+  comparisonRequest = controller
+  const {signal} = controller
+  const padId = state.padId
+  comparisonBaseInput.value = String(baseRevision)
+  comparisonTargetInput.value = String(targetRevision)
+  uiLanguage.text(comparisonStatus, '正在对比修订…')
+  comparisonRows.replaceChildren()
+  setHidden(comparisonLoadMore, true)
+  try {
+    const read = (revision) => request(padUrl(`/revisions/${revision - 1}?lines=1`), {signal})
+    const baseRequest = read(baseRevision)
+    const [base, target] = await Promise.all([baseRequest, baseRevision === targetRevision ? baseRequest : read(targetRevision)])
+    if (signal.aborted || state.padId !== padId || comparisonPanel.hidden) throw new DOMException('Comparison cancelled', 'AbortError')
+    if (!Array.isArray(base.lines) || !Array.isArray(target.lines)) throw new Error(uiLanguage.get('共享服务需要更新后才能执行此操作。'))
+    try {
+      currentRevisionDiff = revisionDiff(base.lines, target.lines)
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error
+      throw new Error(uiLanguage.get('两个版本差异较大，请选择更接近的修订。'))
+    }
+    visibleRevisionDiffRows = 200
+    renderRevisionComparison()
+    return {
+      added: currentRevisionDiff.filter(({type}) => type === 'added').length,
+      removed: currentRevisionDiff.filter(({type}) => type === 'removed').length,
+      unchanged: currentRevisionDiff.filter(({type}) => type === 'equal').length,
+    }
+  } finally {
+    if (comparisonRequest === controller) comparisonRequest = null
+  }
+}
+
+function closeRevisionComparison({restoreFocus = false} = {}) {
+  comparisonRequest?.abort()
+  comparisonRequest = null
+  currentRevisionDiff = []
+  comparisonRows.replaceChildren()
+  setHidden(comparisonLoadMore, true)
+  setHidden(comparisonPanel, true)
+  setHidden(historyPreviewLayout, false)
+  comparisonButton.setAttribute('aria-expanded', 'false')
+  if (restoreFocus) comparisonButton.focus()
+}
+
+function openRevisionComparison() {
+  stopTimesliderPlayback()
+  closeRevisionComparison()
+  const latest = Number(revisionSlider.value) + 1
+  const earliestOther = Math.max(1, latest - 1)
+  comparisonBaseInput.max = String(Number(revisionSlider.max) + 1)
+  comparisonTargetInput.max = String(Number(revisionSlider.max) + 1)
+  comparisonBaseInput.value = String(earliestOther)
+  comparisonTargetInput.value = String(latest)
+  comparisonSubmit.disabled = false
+  currentRevisionDiff = []
+  comparisonRows.replaceChildren()
+  uiLanguage.text(comparisonStatus, '选择两个修订以查看逐行变化。')
+  setHidden(historyPreviewLayout, true)
+  setHidden(comparisonPanel, false)
+  comparisonButton.setAttribute('aria-expanded', 'true')
+  comparisonBaseInput.focus()
+}
+
+comparisonButton.addEventListener('click', () => {
+  if (comparisonPanel.hidden) openRevisionComparison()
+  else closeRevisionComparison({restoreFocus: true})
+})
+$('#close-revision-comparison').addEventListener('click', () => closeRevisionComparison({restoreFocus: true}))
+comparisonForm.addEventListener('submit', async (event) => {
+  event.preventDefault()
+  try {
+    await comparePadRevisions(Number(comparisonBaseInput.value), Number(comparisonTargetInput.value))
+  } catch (error) {
+    if (error.name !== 'AbortError' && !comparisonPanel.hidden) uiLanguage.text(comparisonStatus, '无法对比修订：{0}', error.message)
+  }
+})
+for (const input of [comparisonBaseInput, comparisonTargetInput]) {
+  input.addEventListener('input', () => {
+    comparisonRequest?.abort()
+    currentRevisionDiff = []
+    comparisonRows.replaceChildren()
+    setHidden(comparisonLoadMore, true)
+    uiLanguage.text(comparisonStatus, '选择两个修订以查看逐行变化。')
+    comparisonSubmit.disabled = !comparisonForm.checkValidity()
+  })
+}
+comparisonLoadMore.addEventListener('click', () => {
+  visibleRevisionDiffRows += 200
+  renderRevisionComparison()
+})
 
 const historySettingsKey = 'etherpad.timeslider-settings'
 const historyFont = $('#timeslider-font')
@@ -2320,7 +2506,11 @@ function timesliderUrl(revision, readOnlyId = state.readOnlyId) {
 }
 
 async function openTimeslider(revision = null, {pushHistory = true} = {}) {
+  const controller = state.updatesController
+  const navigation = ++state.historyRequest
+  closeRevisionComparison()
   const response = await request(padUrl('/timeslider'))
+  if (navigation !== state.historyRequest || controller !== state.updatesController) return false
   savedRevisions = new Set(response.savedRevisions)
   state.timesliderRevisions = response.authors
   revisionSlider.min = '0'
@@ -2341,7 +2531,8 @@ async function openTimeslider(revision = null, {pushHistory = true} = {}) {
   state.historyRevision = null
   state.historyText = null
   updateTimesliderMarkers()
-  await loadRevision(Number(revisionSlider.value))
+  const loaded = await loadRevision(Number(revisionSlider.value))
+  if (!loaded || historyPanel.hidden || controller !== state.updatesController) return false
   setWindowTitle(`${state.padId} · Timeslider · Etherpad`)
   const url = timesliderUrl(revisionSlider.value)
   const current = new URLSearchParams(location.hash.slice(1))
@@ -2350,6 +2541,7 @@ async function openTimeslider(revision = null, {pushHistory = true} = {}) {
   } else {
     history.replaceState({etherpadPadId: state.padId, etherpadView: 'timeslider'}, '', desktopPadPath(url))
   }
+  return loaded
 }
 
 function updateTimesliderMarkers() {
@@ -2363,6 +2555,7 @@ function updateTimesliderMarkers() {
     marker.style.left = `${maximum > 0 ? revision / maximum * 100 : 0}%`
     uiLanguage.label(marker, '打开已保存修订 {0}', revision)
     marker.addEventListener('click', () => {
+      if (!comparisonPanel.hidden) closeRevisionComparison()
       stopTimesliderPlayback()
       revisionSlider.value = String(revision)
       void loadRevision(revision)
@@ -2377,12 +2570,15 @@ function updatePlaybackButton(playing) {
 }
 
 function stopTimesliderPlayback() {
-  clearTimeout(state.timesliderPlayback?.waiting?.timer)
+  const playback = state.timesliderPlayback
+  clearTimeout(playback?.waiting?.timer)
   state.timesliderPlayback = null
   updatePlaybackButton(false)
+  playback?.complete?.(false)
 }
 
 function stepTimeslider(direction) {
+  if (!comparisonPanel.hidden) closeRevisionComparison()
   stopTimesliderPlayback()
   const next = Math.min(Number(revisionSlider.max), Math.max(Number(revisionSlider.min), Number(revisionSlider.value) + direction))
   revisionSlider.value = String(next)
@@ -2395,7 +2591,7 @@ function scheduleNextRevision(playback) {
   const timestamp = state.timesliderRevisions[revision]?.timestamp
   const nextTimestamp = state.timesliderRevisions[revision + 1]?.timestamp
   const gap = Math.max(80, Math.min(1500, (nextTimestamp ?? 0) - (timestamp ?? 0)))
-  const interval = historySpeed.value === 'realtime' ? gap : Number(historySpeed.value)
+  const interval = playback.interval ?? (historySpeed.value === 'realtime' ? gap : Number(historySpeed.value))
   clearTimeout(waiting.timer)
   waiting.timer = setTimeout(() => {
     playback.waiting = null
@@ -2407,7 +2603,8 @@ async function advanceTimesliderPlayback(playback, revision) {
   revisionSlider.value = String(revision)
   const loaded = await loadRevision(revision)
   if (state.timesliderPlayback !== playback) return
-  if (!loaded || playback.paused || revision >= Number(revisionSlider.max)) {
+  if (!loaded || playback.paused || revision >= Number(revisionSlider.max) || revision === playback.end) {
+    if (loaded && revision === playback.end) playback.complete(true)
     stopTimesliderPlayback()
     return
   }
@@ -2416,6 +2613,7 @@ async function advanceTimesliderPlayback(playback, revision) {
 }
 
 function playTimeslider() {
+  if (!comparisonPanel.hidden) closeRevisionComparison()
   const active = state.timesliderPlayback
   if (active) {
     if (active.waiting) stopTimesliderPlayback()
@@ -2440,6 +2638,7 @@ $('#timeslider-back').addEventListener('click', () => stepTimeslider(-1))
 $('#timeslider-forward').addEventListener('click', () => stepTimeslider(1))
 function returnToLivePad({updateUrl = true} = {}) {
   stopTimesliderPlayback()
+  closeRevisionComparison()
   state.historyRequest++
   showTimesliderSettings(false)
   setHidden(exportPanel, true)
@@ -2827,6 +3026,7 @@ document.addEventListener('keydown', (event) => {
   const padPanel = padPanels.find(([, panel]) => active(panel) && (panel !== usersPanel || !state.chatAndUsersPinned))
   if (active(timesliderSettings)) dismissTimesliderSettings()
   else if (padPanel) dismissPadPanel(padPanel[1], padPanel[0], padPanel[3])
+  else if (!comparisonPanel.hidden && !historyPanel.hidden) closeRevisionComparison({restoreFocus: true})
   else if (state.chatOpen && !state.chatAndUsersPinned && active(chatPanel)) dismissChat()
   else return
   event.preventDefault()
@@ -2979,12 +3179,19 @@ $('#chat-form').addEventListener('submit', async (event) => {
 
 const openSecondWindow = $('#open-second-window')
 if (sharedServer && !remoteServer) setHidden(openSecondWindow, true)
+
+async function openCurrentPadInSecondWindow() {
+  const {padId, readOnlyId} = state
+  await finishSaving()
+  if (!padId || padId !== state.padId || readOnlyId !== state.readOnlyId) throw new Error(uiLanguage.get('无法打开 Pad。'))
+  const sharedLink = remoteServer ? sharedLinkUrl(readOnlyId ? readOnlyPadPath(readOnlyId) : `/#pad=${encodeURIComponent(padId)}`, readOnlyId) : null
+  const {open} = await import('acde:open')
+  await open('etherpad', {kind: 'open-pad', padId, readOnlyId, sharedLink}, {newWindow: true})
+}
+
 openSecondWindow.addEventListener('click', async () => {
   try {
-    const {open} = await import('acde:open')
-    const readOnlyId = state.readOnlyId
-    const sharedLink = remoteServer ? sharedLinkUrl(readOnlyId ? readOnlyPadPath(readOnlyId) : `/#pad=${encodeURIComponent(state.padId)}`, readOnlyId) : null
-    await open('etherpad', {kind: 'open-pad', padId: state.padId, readOnlyId, sharedLink}, {newWindow: true})
+    await openCurrentPadInSecondWindow()
   } catch (error) {
     setSyncStatus('error', '请在 Dopame OS 桌面打开第二个窗口。')
     console.warn('Could not open another Etherpad window:', error.message)
@@ -3073,3 +3280,234 @@ if (initialPad) {
 } else if (remoteServer && initialReadOnlyId) {
   openSharedPad(`${remoteServer}${readOnlyPadPath(initialReadOnlyId)}${location.hash}`).catch(showPadError)
 }
+
+function actionFailure(code, message) {
+  return {error: {code, message}}
+}
+
+function validateActionPadId(padId) {
+  return typeof padId === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(padId)
+}
+
+async function openActionPad(padId, {editable = false} = {}) {
+  if (!validateActionPadId(padId)) throw new Error(uiLanguage.get('Pad 名称无效。'))
+  if (switchingPads) throw new Error(uiLanguage.get('请等待当前操作完成。'))
+  if (state.padId !== padId) await openPad(padId)
+  if (state.padId !== padId) throw new Error(uiLanguage.get('无法打开 Pad。'))
+  if (editable && state.readOnlyId) throw new Error(uiLanguage.get('此 Pad 只读。'))
+  const controller = state.updatesController
+  return () => {
+    if (switchingPads || controller !== state.updatesController) throw new Error(uiLanguage.get('无法打开 Pad。'))
+  }
+}
+
+function escapeHtmlText(text) {
+  return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;')
+}
+
+function formatActionPadText(text, {boldFirstLine = false, listType = 'none'} = {}) {
+  const list = listType === 'ordered' ? 'ol' : listType === 'unordered' ? 'ul' : null
+  const tag = list ? 'li' : 'p'
+  const body = text.split(/\r\n?|\n/).map((line, index) => {
+    const escaped = escapeHtmlText(line) || '<br>'
+    const content = boldFirstLine && index === 0 ? `<strong>${escaped}</strong>` : escaped
+    return `<${tag}>${content}</${tag}>`
+  }).join('')
+  return list ? `<${list}>${body}</${list}>` : body
+}
+
+async function createFormattedPadAction(args, call) {
+  if (!validateActionPadId(args?.padId) || typeof args?.text !== 'string' ||
+    !args.text.trim() || args.text.length > 100_000 ||
+    (args.boldFirstLine !== undefined && typeof args.boldFirstLine !== 'boolean') ||
+    !['none', 'unordered', 'ordered'].includes(args.listType ?? 'none')) {
+    return actionFailure('bad_args', uiLanguage.get('名称、正文或格式选项无效。'))
+  }
+  if (call.signal.aborted) return actionFailure('cancelled', uiLanguage.get('操作已取消。'))
+  try {
+    await backendReady
+    await finishSaving()
+    call.signal.throwIfAborted()
+    if (remoteServer && !(await request('/dopame/shared', {signal: call.signal})).formattedPadCreation) {
+      return actionFailure('unsupported_server', uiLanguage.get('共享服务需要更新后才能执行此操作。'))
+    }
+    const initialHtml = formatActionPadText(args.text, args)
+    if (initialHtml.length > 1_000_000) return actionFailure('bad_args', uiLanguage.get('文件超过 1 MB'))
+    const creation = await request('/dopame/api/pads', {
+      method: 'POST',
+      body: JSON.stringify({padId: args.padId, initialHtml, ...identity()}),
+    })
+    rememberSharedEditKey(args.padId, creation.editKey)
+    await openPad(args.padId, {deletionToken: creation.deletionToken, editKey: creation.editKey})
+    return {ok: true, output: {
+      padId: args.padId,
+      revision: creation.revisionCount,
+      deletionTokenMustBeSaved: !!creation.deletionToken,
+    }}
+  } catch (error) {
+    if (error.status === 409) return actionFailure('pad_exists', uiLanguage.get('该名称已被使用，请选择新的 Pad 名称。'))
+    if (call.signal.aborted) return actionFailure('cancelled', uiLanguage.get('操作已取消。'))
+    return actionFailure('create_failed', error.message)
+  }
+}
+
+async function openTimesliderAction(args, call) {
+  const {padId, revision, endRevision = revision} = args || {}
+  if (!validateActionPadId(padId) || !Number.isSafeInteger(revision) || revision < 1 ||
+    !Number.isSafeInteger(endRevision) || endRevision < revision || endRevision - revision > 60) {
+    return actionFailure('bad_args', uiLanguage.get('Pad 名称或修订编号无效。'))
+  }
+  try {
+    await backendReady
+    const requireCurrentPad = await openActionPad(padId)
+    await finishSaving()
+    requireCurrentPad()
+    call.signal.throwIfAborted()
+    const timeline = await request(padUrl('/timeslider'))
+    requireCurrentPad()
+    if (endRevision > timeline.revision + 1) return actionFailure('revision_not_found', uiLanguage.get('修订编号超出历史范围。'))
+    stopTimesliderPlayback()
+    if (!await openTimeslider(revision - 1)) return actionFailure('history_failed', revisionLabel.textContent)
+    call.signal.throwIfAborted()
+    if (endRevision > revision) {
+      const completed = await new Promise((complete) => {
+        const playback = {paused: false, end: endRevision - 1, interval: 200, complete,
+          waiting: {revision: revision - 1, displayedAt: performance.now(), timer: null}}
+        state.timesliderPlayback = playback
+        updatePlaybackButton(true)
+        const cancel = () => { if (state.timesliderPlayback === playback) stopTimesliderPlayback() }
+        playback.complete = (success) => {
+          call.signal.removeEventListener('abort', cancel)
+          complete(success)
+        }
+        call.signal.addEventListener('abort', cancel, {once: true})
+        scheduleNextRevision(playback)
+      })
+      if (!completed) return actionFailure('playback_interrupted', revisionLabel.textContent)
+    }
+    return {ok: true, output: {padId, revision: endRevision}}
+  } catch (error) {
+    return actionFailure('history_failed', error.message)
+  }
+}
+
+async function compareRevisionsAction(args, call) {
+  if (!validateActionPadId(args?.padId) ||
+    !Number.isSafeInteger(args?.baseRevision) || args.baseRevision < 1 ||
+    !Number.isSafeInteger(args?.comparisonRevision) || args.comparisonRevision < 1) {
+    return actionFailure('bad_args', uiLanguage.get('Pad 名称或修订编号无效。'))
+  }
+  try {
+    await backendReady
+    const requireCurrentPad = await openActionPad(args.padId)
+    await finishSaving()
+    requireCurrentPad()
+    const timeline = await request(padUrl('/timeslider'))
+    requireCurrentPad()
+    if (Math.max(args.baseRevision, args.comparisonRevision) > timeline.revision + 1) {
+      return actionFailure('revision_not_found', uiLanguage.get('修订编号超出历史范围。'))
+    }
+    if (call.signal.aborted) return actionFailure('cancelled', uiLanguage.get('操作已取消。'))
+    if (!await openTimeslider(args.comparisonRevision - 1)) return actionFailure('history_failed', revisionLabel.textContent)
+    call.signal.throwIfAborted()
+    openRevisionComparison()
+    const counts = await comparePadRevisions(args.baseRevision, args.comparisonRevision)
+    return {ok: true, output: {
+      padId: args.padId,
+      baseRevision: args.baseRevision,
+      comparisonRevision: args.comparisonRevision,
+      ...counts,
+    }}
+  } catch (error) {
+    return actionFailure('comparison_failed', error.message)
+  }
+}
+
+async function exportPadAction(args, call) {
+  if (!validateActionPadId(args?.padId) || !['html', 'text'].includes(args?.format) ||
+    (args.revision !== undefined && (!Number.isSafeInteger(args.revision) || args.revision < 1))) {
+    return actionFailure('bad_args', uiLanguage.get('Pad 名称、导出格式或修订编号无效。'))
+  }
+  try {
+    await backendReady
+    const requireCurrentPad = await openActionPad(args.padId)
+    if (args.revision === undefined) await finishSaving()
+    requireCurrentPad()
+    if (call.signal.aborted) return actionFailure('cancelled', uiLanguage.get('操作已取消。'))
+    const revision = args.revision === undefined ? null : args.revision - 1
+    const query = new URLSearchParams()
+    if (revision !== null) query.set('revision', String(revision))
+    if (state.readOnlyId) query.set('readOnlyId', state.readOnlyId)
+    const content = await request(padUrl(`/export/${args.format}?${query}`), {signal: call.signal})
+    call.signal.throwIfAborted()
+    call.progress(0.8, uiLanguage.get('正在保存导出文件…'))
+    const {fs} = await import('acde:fs')
+    call.signal.throwIfAborted()
+    const filename = `etherpad-${args.padId}-${revision === null ? 'latest' : `r${args.revision}`}-${Date.now()}.${args.format === 'html' ? 'html' : 'txt'}`
+    await fs.writeFile('downloads', filename, content, {create: 'new'})
+    return {ok: true, output: {
+      filename,
+      location: `Downloads/${filename}`,
+      revision: args.revision ?? null,
+    }}
+  } catch (error) {
+    return actionFailure('export_failed', error.message)
+  }
+}
+
+async function sendPadChatAction(args, call) {
+  const text = typeof args?.text === 'string' ? args.text.trim() : ''
+  if (!validateActionPadId(args?.padId) || !text || text.length > 4000) {
+    return actionFailure('bad_args', uiLanguage.get('Pad 名称或聊天消息无效。'))
+  }
+  try {
+    await backendReady
+    const requireCurrentPad = await openActionPad(args.padId, {editable: true})
+    requireCurrentPad()
+    if (call.signal.aborted) return actionFailure('cancelled', uiLanguage.get('操作已取消。'))
+    await request(padUrl('/chat'), {
+      method: 'POST',
+      body: JSON.stringify({text, sessionId: presenceSessionId, ...identity()}),
+    })
+    await refreshChat()
+    return {ok: true, output: {padId: args.padId, text}}
+  } catch (error) {
+    return actionFailure('chat_failed', error.message)
+  }
+}
+
+async function openPadInNewWindowAction(args, call) {
+  if (!validateActionPadId(args?.padId)) return actionFailure('bad_args', uiLanguage.get('Pad 名称无效。'))
+  try {
+    await backendReady
+    const requireCurrentPad = await openActionPad(args.padId)
+    requireCurrentPad()
+    if (call.signal.aborted) return actionFailure('cancelled', uiLanguage.get('操作已取消。'))
+    await openCurrentPadInSecondWindow()
+    return {ok: true, output: {padId: args.padId, opened: true}}
+  } catch (error) {
+    return actionFailure('open_window_failed', error.message)
+  }
+}
+
+if (location.origin === desktopOrigin) import('acde:actions').then(({actions}) => {
+  let actionRunning = false
+  for (const [name, handler] of Object.entries({
+    create_formatted_pad: createFormattedPadAction,
+    play_pad_history: openTimesliderAction,
+    compare_pad_revisions: compareRevisionsAction,
+    export_pad: exportPadAction,
+    send_pad_chat_message: sendPadChatAction,
+    open_pad_in_second_window: openPadInNewWindowAction,
+  })) {
+    actions.handle(name, async (args, call) => {
+      if (actionRunning) return actionFailure('busy', uiLanguage.get('请等待当前操作完成。'))
+      actionRunning = true
+      try {
+        return await handler(args, call)
+      } finally {
+        actionRunning = false
+      }
+    })
+  }
+}).catch((error) => console.error('Dopame Actions bridge unavailable', error))
