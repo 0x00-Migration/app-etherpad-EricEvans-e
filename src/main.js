@@ -38,6 +38,11 @@ const exportPreview = $('#export-preview')
 const exportTitle = $('#export-title')
 const downloadButton = $('#download-export')
 const exportStatus = $('#export-status')
+const startRedaction = $('#start-redaction')
+const redactionForm = $('#export-redaction')
+const redactionEmails = $('#redact-emails')
+const redactionMobiles = $('#redact-mobiles')
+const redactionTerms = $('#redact-terms')
 const importFile = $('#import-file')
 const importFileButton = $('#import-file-button')
 const docxMimeType = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
@@ -120,6 +125,10 @@ function setHidden(element, hidden) {
   }
   if (element.hidden !== hidden) element.hidden = hidden
   if (!hidden) element.classList.remove('is-hidden')
+  if (hidden && element === exportPanel) {
+    resetExportRedaction()
+    state.export = null
+  }
 }
 
 function dismissPanel(panel, trigger) {
@@ -1217,6 +1226,7 @@ $('#new-pad').addEventListener('click', async () => {
   await leavePresence()
   state.padId = null
   state.historyRequest++
+  setHidden(exportPanel, true)
   state.export = null
   setWindowTitle('Etherpad')
   uiLanguage.use(readUserSettings().lang)
@@ -2742,20 +2752,76 @@ const exportFormats = {
   docx: ['DOCX 导出', '.docx', true],
 }
 
+function resetExportRedaction() {
+  setHidden(startRedaction, true)
+  if (redactionForm.hidden) return
+  setHidden(redactionForm, true)
+  redactionEmails.checked = true
+  redactionMobiles.checked = true
+  redactionTerms.value = ''
+  exportPreview.textContent = ''
+  setHidden(exportPreview, true)
+  downloadButton.disabled = false
+  uiLanguage.text(downloadButton, '下载文件')
+  setHidden(downloadButton, true)
+}
+
+function updateRedactedPreview() {
+  const current = state.export
+  if (current?.redactionSource === undefined) return
+  const {text, count} = globalThis.etherpadRedactedExport.redactText(current.redactionSource, {
+    emails: redactionEmails.checked,
+    mobiles: redactionMobiles.checked,
+    terms: redactionTerms.value,
+  }, uiLanguage.get('[已脱敏]'))
+  current.content = count ? text : null
+  exportPreview.textContent = count ? text : ''
+  setHidden(exportPreview, !count)
+  downloadButton.disabled = !count
+  if (count) uiLanguage.text(exportStatus, '已替换 {0} 处。请核对预览。', count)
+  else uiLanguage.text(exportStatus, '未找到匹配项。请调整脱敏条件。')
+}
+
+startRedaction.addEventListener('click', () => {
+  const current = state.export
+  if (current?.format !== 'text' || current.redactionSource !== undefined || exportPanel.hidden) return
+  current.redactionSource = current.content
+  current.filename = current.filename.replace(/\.txt$/, '-redacted.txt')
+  uiLanguage.text(exportTitle, '脱敏 TXT 导出')
+  uiLanguage.text(downloadButton, '保存脱敏 TXT')
+  setHidden(startRedaction, true)
+  setHidden(redactionForm, false)
+  updateRedactedPreview()
+  redactionTerms.focus()
+})
+redactionForm.addEventListener('input', () => {
+  if (state.export?.redactionSource === undefined) return
+  state.export.content = null
+  exportPreview.textContent = ''
+  setHidden(exportPreview, true)
+  downloadButton.disabled = true
+  uiLanguage.text(exportStatus, '条件已更改。请更新脱敏预览。')
+})
+redactionForm.addEventListener('submit', (event) => {
+  event.preventDefault()
+  updateRedactedPreview()
+})
+
 async function showExport(format, revision = null) {
+  resetExportRedaction()
   showTimesliderSettings(false)
   setHidden(settingsPanel, true)
   setHidden(sharePanel, true)
+  const pending = {format}
+  state.export = pending
   if (revision == null) await finishSaving()
+  if (state.export !== pending) return
   const query = new URLSearchParams()
   if (revision != null) query.set('revision', String(revision))
   if (state.readOnlyId) query.set('readOnlyId', state.readOnlyId)
   const padId = state.padId
   const [title, extension, binary] = exportFormats[format]
-  let pending
   if (binary) {
-    pending = {format}
-    state.export = pending
     uiLanguage.text(exportTitle, title)
     uiLanguage.text(exportStatus, '正在生成文件…')
     setHidden(exportPreview, true)
@@ -2764,31 +2830,15 @@ async function showExport(format, revision = null) {
     setHidden(exportPanel, false)
   }
   let response
-  const exportPromise = request(padUrl(`/export/${format}?${query}`), {binary})
-  if (binary && !historyPanel.hidden && state.export === pending) {
-    void exportPromise.then((content) => {
-      if (state.export !== pending || exportPanel.hidden) return
-      state.export = {format, content, filename: `${state.readOnlyId || padId}${extension}`}
-      uiLanguage.text(exportTitle, title)
-      uiLanguage.text(exportStatus, '文件已生成 · {0} KB', Math.ceil(content.byteLength / 1024))
-      setHidden(exportPreview, true)
-      setHidden(downloadButton, false)
-      setHidden(exportActions, true)
-    }, (error) => {
-      if (state.export === pending && !exportPanel.hidden) uiLanguage.text(exportStatus, '导出失败：{0}', error.message)
-    })
-    return
-  }
   try {
-    response = await exportPromise
+    response = await request(padUrl(`/export/${format}?${query}`), {binary})
   } catch (error) {
-    if (!pending) throw error
-    if (state.export === pending && !exportPanel.hidden) {
-      uiLanguage.text(exportStatus, '导出失败：{0}', error.message)
-    }
+    if (state.export !== pending) return
+    if (!binary) throw error
+    uiLanguage.text(exportStatus, '导出失败：{0}', error.message)
     return
   }
-  if (state.padId !== padId || (pending && (state.export !== pending || exportPanel.hidden))) return
+  if (state.export !== pending) return
   state.export = {format, content: response, filename: `${state.readOnlyId || padId}${extension}`}
   uiLanguage.text(exportTitle, title)
   exportStatus.textContent = ''
@@ -2798,6 +2848,7 @@ async function showExport(format, revision = null) {
     exportPreview.textContent = format === 'etherpad' && response.length > 32_768 ? `${response.slice(0, 32_768)}…` : response
   }
   setHidden(exportPreview, !!binary)
+  setHidden(startRedaction, format !== 'text')
   setHidden(downloadButton, false)
   setHidden(exportActions, true)
   setHidden(exportPanel, false)
@@ -2807,7 +2858,7 @@ for (const format of Object.keys(exportFormats)) {
   $(`#timeslider-export-${format}`).addEventListener('click', () => showExport(format, Number(revisionSlider.value)).catch(showPadError))
 }
 downloadButton.addEventListener('click', async () => {
-  if (!state.export?.filename) return
+  if (!state.export?.filename || state.export.content == null || downloadButton.disabled) return
   const {content, filename, format} = state.export
   if (typeof window.showSaveFilePicker !== 'function') {
     const mime = {html: 'text/html;charset=utf-8', text: 'text/plain;charset=utf-8',
@@ -2959,6 +3010,7 @@ function dismissPadPanel(panel, buttonId, historyButtonId) {
   let trigger = $(`#${!historyPanel.hidden && historyButtonId ? historyButtonId : buttonId}`)
   if (panel === exportPanel) {
     if (!historyPanel.hidden) trigger = $(`#timeslider-export-${state.export?.format || 'html'}`)
+    resetExportRedaction()
     state.export = null
   }
   dismissPanel(panel, trigger)

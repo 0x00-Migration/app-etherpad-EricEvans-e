@@ -1437,6 +1437,93 @@ test('compares selected history revisions line by line', async ({app}) => {
   await expect(slider).toHaveJSProperty('value', String(targetRevisionIndex))
 })
 
+test('previews and saves a redacted copy without changing the live Pad or its history', async ({app, acde, home}) => {
+  const window = app!
+  const padId = 'redacted-export-qa'
+  const secret = 'alex+test@example.test / 138-0013-8000 / Project.A'
+  await waitUntilPadCanBeCreated(window)
+  await window.getByLabel('Pad 名称').fill(padId)
+  await window.getByRole('button', {name: '新建 Pad'}).click()
+  await acknowledgePadToken(window)
+  await window.getByRole('textbox', {name: '文档正文'}).fill(secret)
+  await window.keyboard.press('Enter')
+  await window.keyboard.type('保留正文')
+  await expect(window.locator('#sync-status')).toHaveAttribute('data-state', 'ready')
+
+  const snapshot = () => window.locator('body').evaluate(async (_body, id) => {
+    const path = '/dopame/api/pads/' + id
+    const [timeline, body] = await Promise.all([
+      fetch(path + '/timeslider').then((res) => res.json()),
+      fetch(path + '/export/text').then((res) => res.text()),
+    ])
+    return {head: timeline.revision, body}
+  }, padId)
+  await expect.poll(async () => (await snapshot()).body).toContain('保留正文')
+  const original = await snapshot()
+  assert.ok(original.body.includes(secret))
+
+  await window.getByRole('button', {name: '导入/导出'}).click()
+  await expect(window.locator('#export-panel')).toHaveCSS('transform', 'none')
+  await window.getByRole('button', {name: '导出纯文本', exact: true}).click()
+  const redact = window.getByRole('button', {name: '制作脱敏副本'})
+  const preview = window.locator('#export-preview')
+  await expect(preview).toContainText(secret)
+  await redact.click()
+  await expect(preview).toContainText('[已脱敏] / [已脱敏] / Project.A')
+  const save = window.getByRole('button', {name: '保存脱敏 TXT'})
+  const terms = window.getByLabel('自定义词（每行一个）')
+  const refresh = window.getByRole('button', {name: '更新脱敏预览'})
+  await terms.fill('Project.A')
+  await expect(save).toBeDisabled()
+  await expect(preview).toBeHidden()
+  await refresh.click()
+  await expect(preview).toContainText('[已脱敏] / [已脱敏] / [已脱敏]')
+  await expect(preview).toContainText('保留正文')
+  await expect(window.locator('#export-status')).toHaveText('已替换 3 处。请核对预览。')
+  const target = join(home, 'redacted.txt')
+  await acde.chooseSaveFile(target)
+  await save.click()
+  await expect.poll(async () => readFile(target, 'utf8').catch(() => '')).toBe(
+    original.body.replace(secret, '[已脱敏] / [已脱敏] / [已脱敏]'),
+  )
+  assert.deepEqual(await snapshot(), original)
+  await window.getByRole('button', {name: '关闭导入导出'}).click()
+  await expect(window.locator('#export-panel')).toBeHidden()
+
+  await window.getByRole('button', {name: '打开历史版本'}).click()
+  const exportGate = window.locator('#redaction-qa-export-gate')
+  await window.locator('body').evaluate((body) => {
+    const originalFetch = window.fetch.bind(window)
+    const gate = document.createElement('div')
+    gate.id = 'redaction-qa-export-gate'
+    gate.hidden = true
+    body.append(gate)
+    window.fetch = async (...args) => {
+      const response = await originalFetch(...args)
+      if (!new URL(String(args[0]), location.href).pathname.endsWith('/export/html')) return response
+      const originalText = response.text.bind(response)
+      response.text = async () => {
+        const content = await originalText()
+        gate.dataset.waiting = 'true'
+        while (!gate.dataset.release) await new Promise((resolve) => setTimeout(resolve, 20))
+        setTimeout(() => { gate.dataset.completed = 'true' }, 0)
+        return content
+      }
+      return response
+    }
+  })
+  await window.getByRole('button', {name: '导出此修订 HTML'}).click()
+  await expect(exportGate).toHaveAttribute('data-waiting', 'true')
+  await window.getByRole('button', {name: '导出此修订纯文本'}).click()
+  await redact.click()
+  await exportGate.evaluate((gate) => gate.setAttribute('data-release', 'true'))
+  await expect(exportGate).toHaveAttribute('data-completed', 'true')
+  await expect(window.getByRole('heading', {name: '脱敏 TXT 导出'})).toBeVisible()
+  await expect(terms).toHaveValue('')
+  await expect(preview).toContainText('[已脱敏] / [已脱敏] / Project.A')
+  assert.deepEqual(await snapshot(), original)
+})
+
 test('dispatches Etherpad actions for creation, history, export and chat', {timeout: 300000}, async ({app, acde}) => {
   const window = app!
   const padId = `action-qa-${Date.now().toString(36)}`

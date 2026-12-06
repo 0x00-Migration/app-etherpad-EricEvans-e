@@ -160,6 +160,17 @@
             <button id="import-file-button" type="button" disabled>导入文件</button>
           </div>
         </div>
+        <button id="start-redaction" type="button" class="is-hidden" hidden>制作脱敏副本</button>
+        <form id="export-redaction" class="export-redaction is-hidden" hidden>
+          <div class="redaction-options">
+            <label><input id="redact-emails" type="checkbox" checked>电子邮箱</label>
+            <label><input id="redact-mobiles" type="checkbox" checked>中国大陆手机号</label>
+          </div>
+          <label class="setting-field" for="redact-terms">自定义词（每行一个）
+            <textarea id="redact-terms" rows="2" maxlength="1000"></textarea>
+          </label>
+          <button type="submit">更新脱敏预览</button>
+        </form>
         <p id="export-status" role="status"></p>
         <pre id="export-preview" class="export-preview is-hidden"></pre>
         <button id="download-export" type="button" class="is-hidden">下载文件</button>

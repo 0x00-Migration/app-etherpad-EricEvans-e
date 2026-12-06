@@ -57,7 +57,7 @@ body.dark-mode .editor-panel,body.dark-mode .editor-layout { background: #171c22
 body.dark-mode .toolbar,body.dark-mode .document-editor,body.dark-mode .floating-panel,body.dark-mode .chat-panel { background: #222a34; color: var(--ink); }
 body.dark-mode .setting-row,body.dark-mode .setting-field,body.dark-mode .settings-columns h3,body.dark-mode .settings-about { color: var(--muted); }
 body.dark-mode .setting-field select,body.dark-mode .copy-field input,body.dark-mode .copy-field button,
-body.dark-mode .export-preview,body.dark-mode .chat-form input,body.dark-mode .chat-toggle,
+body.dark-mode .export-preview,body.dark-mode .export-redaction textarea,body.dark-mode .chat-form input,body.dark-mode .chat-toggle,
 body.dark-mode .toolbar-group button,body.dark-mode .toolbar-actions #open-users {
   border-color: var(--line);
   background: #303a47;
@@ -67,7 +67,7 @@ body.dark-mode .toolbar-group button:hover,body.dark-mode .toolbar-group button:
 body.dark-mode .floating-panel button:not(.primary):not(.danger):hover { background: #414e5e; }
 body.dark-mode .timeslider-page { background: #171c22; }
 body.dark-mode .timeslider-heading,body.dark-mode .timeslider-controls { background: var(--surface); border-color: var(--line); }
-button,input,select { font: inherit; }
+button,input,select,textarea { font: inherit; }
 button {
   display: inline-flex;
   align-items: center;
@@ -280,6 +280,12 @@ body.dark-mode .revision-diff-table .removed { background: #462832; color: #ffd3
 .export-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .export-actions label { margin: 0; }
 .export-actions #import-file { max-width: 290px; }
+.export-redaction { display: grid; justify-items: start; gap: 10px; }
+.redaction-options { display: flex; flex-wrap: wrap; gap: 8px 18px; }
+.redaction-options label { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-weight: 500; }
+.redaction-options input { width: 17px; height: 17px; margin: 0; accent-color: var(--accent-deep); }
+.export-redaction .setting-field { width: 100%; margin: 0; }
+.export-redaction textarea { width: 100%; min-width: 0; padding: 8px 10px; resize: vertical; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); }
 .export-preview { max-height: 280px; padding: 13px; overflow: auto; border-radius: 8px; background: #f4f6f8; white-space: pre-wrap; overflow-wrap: anywhere; }
 .settings-columns { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 42px; }
 .settings-columns h3,.settings-about h3 { margin: 8px 0 15px; color: #818b99; font-size: 18px; }

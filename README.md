@@ -55,7 +55,7 @@ bun install --frozen-lockfile
 bun run prepare:runtime
 acdev check --platform linux
 acdev build
-node --test tests/backend-data.test.mjs tests/prepare-etherpad.test.mjs tests/pad-update-signal.test.mjs tests/shared-access.test.cjs tests/revision-diff.test.mjs
+node --test tests/backend-data.test.mjs tests/prepare-etherpad.test.mjs tests/pad-update-signal.test.mjs tests/shared-access.test.cjs tests/revision-diff.test.mjs tests/redacted-export.test.mjs
 acdev test tests/etherpad.e2e.ts --bail --timeout 180000
 ```
 
@@ -78,6 +78,8 @@ acdev test tests/etherpad.e2e.ts --bail --timeout 180000
 使用 acdev 1.2.3 在公开的 Dopame 1205 镜像上完成两轮本地复测。GitHub Actions 检查并构建 Linux 包，运行 Node.js 测试和单窗口 E2E。正式验收由主办方按截止时 `main` 的源码重建。[本地实测记录](docs/architecture.md#20261205-公开镜像) · [赛事规则索引](docs/competition-rules.md)
 
 ## 新功能
+
+- **脱敏 TXT 导出。** 分享文档前，在当前设备替换常见邮箱、中国大陆手机号和指定词。输入并保存一行 `qa@example.test / 138-0013-8000 / 项目代号`，再输入另一行「保留正文」。打开「导入/导出」→「导出纯文本」→「制作脱敏副本」，将「项目代号」填入自定义词，再点「更新脱敏预览」。预览应显示替换 3 处，并保留「保留正文」和换行。保存脱敏 TXT，核对文件与预览一致，原 Pad 和历史修订仍保留原值。[操作步骤](docs/user-guide.md#制作脱敏-txt-副本)
 
 - **历史版本对比。** Etherpad 上游提供 `createDiffHTML` API。Dopame 版在 Timeslider 新增双修订逐行对比界面，方便查看两次保存之间的正文变化。先保存一行「旧预算」并记下修订号，再把它改成「新预算」，另起一行写「新增议题」并等待保存。打开历史，点「对比修订」，填写两次保存的编号，再点「开始对比」。表格应显示 1 行删除和 2 行新增，两列行号分别对应两版。对比只读取历史正文，可关闭对比并继续回放。[操作步骤](docs/user-guide.md#对比两个历史版本)
 
