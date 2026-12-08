@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  ACDEV_VERSION: 1.2.3
+  ACDEV_VERSION: 1.2.3-ces.7
 
 jobs:
   check:
@@ -40,7 +40,7 @@ jobs:
       - name: Install acdev
         run: |
           installer="$RUNNER_TEMP/acdev-install.sh"
-          curl -fsSL https://raw.githubusercontent.com/0x00-Community/acdev/a232e29dee61f971d0408ff337aef6436e86ed31/scripts/release/install.sh -o "$installer"
+          curl -fsSL https://dl.0x00.community/ces/acdev/ces-7/install.sh -o "$installer"
           sh "$installer" --version "$ACDEV_VERSION" --no-modify-path
           echo "$HOME/.acdev/bin" >> "$GITHUB_PATH"
       - run: acdev --version
