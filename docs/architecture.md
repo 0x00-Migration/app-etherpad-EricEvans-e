@@ -52,6 +52,10 @@ Windows 独立预览使用内嵌后端，可用于单窗口检查。完整的多
 
 实时 Pad 和 Timeslider 使用 Etherpad 的进程内转换器生成 PDF 和 DOCX。Dopame 使用系统文件选择器保存导出文件，缺少系统保存接口的浏览器使用标准下载。DOCX 导入复用上游的 Mammoth 转换器，解析后写入现有 Pad 修订。Dopame VM 已验证 DOCX 保存和导回，以及历史 PDF 只包含所选修订的文字。
 
+Markdown 使用 `marked` 将导入文本转换为应用 HTML，再经现有 HTML 导入路由写入新修订。导出从 Etherpad 的实时或指定历史 HTML 转换为 Markdown。`src/markdown.js` 统一处理标题、段落、常用强调、下划线、链接和嵌套列表；原始 HTML 在导入前转义，链接协议采用安全白名单。构建脚本用 Etherpad 依赖树中的 esbuild 打包浏览器解析器，并将 Marked 的 MIT 许可证复制到 `THIRD-PARTY-LICENSES/`。
+
+Timeslider 另存修订时将源 Pad、修订编号和目标名称交给后端。后端检查源 Pad 的编辑权限，将所选修订的文本属性映射到目标 Pad 的属性池，然后沿用已有创建流程处理重名、失败回滚和分享凭据。目标 Pad 获得独立的历史和聊天记录，内容使用所选修订的格式并归属创建副本的作者。
+
 PDF 遇到使用标准字体的中文片段时，嵌入随运行包分发的 Noto Sans SC 普通或粗体字形。斜体保留倾斜样式，英文字段继续使用上游字体。构建测试核对字体和 SIL Open Font License，导出测试检查嵌入字体及 Unicode 映射。[字体来源和许可证](../assets/pdf-fonts/README.md)
 
 清除作者颜色通过 Pad 的 `/authorship` 接口保存仅变更作者属性的修订。局部清除按原修订的文本映射选区，跳过 Etherpad 内部的列表标记。与其他编辑并发时，适配层通过 changeset 合并，两种操作使用同一写入队列。撤销和重做反向应用对应的作者属性修订。
@@ -64,7 +68,7 @@ PDF 遇到使用标准字体的中文片段时，嵌入随运行包分发的 Not
 
 ## 自动化和实机验证
 
-GitHub Actions 使用 Ubuntu 24.04、Node.js 24、Bun 1.4.5 和 acdev 1.2.3。CI 使用固定在发布提交 `a232e29` 的官方安装脚本安装 CLI 与运行时，用 `zstd` 解包运行时，然后运行 Node.js 打包、数据、更新通知、共享访问控制和版本差异测试、`acdev check --platform linux`、`acdev build` 及 `tests/etherpad.e2e.ts`。界面回归另覆盖首页鼠标拖选、正文光标闪烁、标题对齐和快速切换 Pad 设置。
+GitHub Actions 使用 Ubuntu 24.04、Node.js 24、Bun 1.4.5 和 acdev 1.2.3-ces.7。CI 使用官方 CES 安装脚本安装 CLI 与运行时，执行 `node --test tests/*.test.*`、`acdev check --platform linux`、`acdev build` 及 `tests/etherpad.e2e.ts`。界面回归覆盖首页鼠标拖选、正文光标闪烁、标题对齐和快速切换 Pad 设置。[工作流](../.github/workflows/check.yml)
 
 版本对比从同一 Pad 的修订接口读取两份正文，分行比较文字变化，在页面显示各版行号和增删标记。对比和回放使用同一授权上下文。应用 Actions 复用 Pad 数据与窗口操作，导出动作通过 Dopame 文件接口写入 Downloads。自动化覆盖格式化建 Pad、重名保护、逐条播放、历史对比、导出文件和聊天。[动作示例](../README.md#总管)
 
@@ -83,6 +87,12 @@ GitHub Actions 使用 Ubuntu 24.04、Node.js 24、Bun 1.4.5 和 acdev 1.2.3。CI
 同日在已有的 1122 测试虚拟机安装更新包，核对清单、后端、前端脚本和运行时归档的 SHA-256。通过新建 Pad 验证加粗和列表、双窗口双向编辑、另一窗口收到聊天，以及回退到首个修订后播放至最新版。返回实时 Pad 后通过系统对话框保存 HTML、TXT。读回文件确认 HTML 含加粗与列表，两份导出均包含两个窗口的修改。
 
 2026-12-04 将 Linux x86-64 安装包安装到 Dopame OS 2026-11-22 测试镜像的 `vm-clean-editor-qa` overlay，`/health` 返回 `status=pass`、`releaseId=3.3.22`。以真实鼠标点击第二行 `gamma d123` 末尾，分别按两次物理空格并在两次之间等待自动保存，再输入 `987`。TXT 接口返回 `gamma d123  987`，第三行的四格缩进及 `third line` 保持不变。这验证了本次空格回归场景。VM 的 acdev `--vm` 自动化入口无法在这个自动登录 `etherpadclean` 的镜像上建立 tester 会话，故其余 VM 操作使用已登录 Dopame 桌面完成。
+
+### 20261209 评测镜像
+
+2026-12-10 在 `dopameos-20261209-1-x86_64.qcow2` 上安装以 `acdev 1.2.3-ces.11` 构建的 Linux x86-64 包。两项新增功能的专项 E2E 分别通过。使用系统文件选择器另行验证了 Markdown 导入和保存，读回文件后核对正文、强调、下划线和列表，并确认历史导出对应选中的修订。历史另存实测覆盖了重名提示、复制格式、独立修订记录和只读权限。
+
+同一安装包完成五项桌面复测。两窗分别编辑并收发聊天，Timeslider 回放到最新版本，HTML 和 TXT 经系统对话框保存并读回。关闭全部窗口后重新打开同一 Pad，正文、修订和聊天均可读取。
 
 ### 20261205 公开镜像
 

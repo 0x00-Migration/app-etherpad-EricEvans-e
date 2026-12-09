@@ -80,12 +80,14 @@
           <div class="timeslider-export-actions">
             <button id="timeslider-export-html" type="button" aria-label="导出此修订 HTML">导出 HTML</button>
             <button id="timeslider-export-text" type="button" aria-label="导出此修订纯文本">导出纯文本</button>
+            <button id="timeslider-export-markdown" type="button" aria-label="导出此修订 Markdown">Markdown</button>
             <button id="timeslider-export-pdf" type="button" aria-label="导出此修订 PDF">PDF</button>
             <button id="timeslider-export-docx" type="button" aria-label="导出此修订 DOCX">DOCX</button>
             <button id="timeslider-export-etherpad" type="button" aria-label="导出此修订 Etherpad 归档">Etherpad 归档</button>
             <button id="timeslider-open-settings" type="button" aria-controls="timeslider-settings" aria-expanded="false">历史回放设置</button>
             <button id="timeslider-pad-settings" type="button" aria-controls="settings-panel">设置</button>
             <button id="timeslider-open-share" type="button" aria-controls="share-panel">分享</button>
+            <button id="timeslider-copy-revision" type="button" aria-controls="copy-revision-modal">另存为新 Pad</button>
             <button id="timeslider-return-live" class="primary" type="button">返回实时 Pad</button>
           </div>
         </div>
@@ -133,6 +135,21 @@
         </section>
       </section>
 
+      <section id="copy-revision-modal" class="modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-labelledby="copy-revision-title">
+        <form id="copy-revision-form" class="panel deletion-token-card">
+          <h2 id="copy-revision-title">将此修订另存为新 Pad</h2>
+          <p id="copy-revision-summary"></p>
+          <label class="setting-field" for="copy-revision-name">新 Pad 名称
+            <input id="copy-revision-name" maxlength="64" autocomplete="off" required>
+          </label>
+          <p id="revision-copy-error" class="error" role="alert"></p>
+          <div class="confirm-actions">
+            <button id="cancel-copy-revision" type="button">取消</button>
+            <button id="confirm-copy-revision" class="primary" type="submit">创建副本</button>
+          </div>
+        </form>
+      </section>
+
       <section id="timeslider-settings" class="subpanel floating-panel is-hidden" aria-labelledby="timeslider-settings-title">
         <div class="subpanel-heading">
           <h2 id="timeslider-settings-title">历史回放设置</h2>
@@ -151,6 +168,7 @@
         <div id="export-actions" class="export-actions">
           <button id="export-html" type="button">导出 HTML</button>
           <button id="export-text" type="button">导出纯文本</button>
+          <button id="export-markdown" type="button">导出 Markdown</button>
           <button id="export-pdf" type="button">导出 PDF</button>
           <button id="export-docx" type="button">导出 DOCX</button>
           <button id="export-etherpad" type="button">导出 Etherpad 归档</button>

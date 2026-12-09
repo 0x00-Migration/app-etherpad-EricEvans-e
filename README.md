@@ -41,11 +41,11 @@ Etherpad 的 Dopame 桌面应用，支持实时编辑、版本回放、导出和
 
 ### 构建和运行
 
-比赛包在 Linux x86-64 构建。构建环境使用 Git、Node.js 24、Corepack、Bun 1.4.5、`tar`、`zstd` 和 acdev 1.2.3。使用官方安装脚本复现 CI 的 acdev 版本。
+比赛包在 Linux x86-64 构建。构建环境使用 Git、Node.js 24、Corepack、Bun 1.4.5、`tar` 和 `zstd`。以下安装命令复现 GitHub Actions 的 acdev 版本。1209 镜像的实测使用 acdev 1.2.3-ces.11。[1209 实测记录](docs/architecture.md#20261209-评测镜像)
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/0x00-Community/acdev/a232e29dee61f971d0408ff337aef6436e86ed31/scripts/release/install.sh \
-  | sh -s -- --version 1.2.3 --no-modify-path
+curl -fsSL https://dl.0x00.community/ces/acdev/ces-7/install.sh \
+  | sh -s -- --version 1.2.3-ces.7 --no-modify-path
 export PATH="$HOME/.acdev/bin:$PATH"
 ```
 
@@ -55,7 +55,7 @@ bun install --frozen-lockfile
 bun run prepare:runtime
 acdev check --platform linux
 acdev build
-node --test tests/backend-data.test.mjs tests/prepare-etherpad.test.mjs tests/pad-update-signal.test.mjs tests/shared-access.test.cjs tests/revision-diff.test.mjs tests/redacted-export.test.mjs
+node --test tests/*.test.*
 acdev test tests/etherpad.e2e.ts --bail --timeout 180000
 ```
 
@@ -83,10 +83,27 @@ acdev test tests/etherpad.e2e.ts --bail --timeout 180000
 
 - **历史版本对比。** Etherpad 上游提供 `createDiffHTML` API。Dopame 版在 Timeslider 新增双修订逐行对比界面，方便查看两次保存之间的正文变化。先保存一行「旧预算」并记下修订号，再把它改成「新预算」，另起一行写「新增议题」并等待保存。打开历史，点「对比修订」，填写两次保存的编号，再点「开始对比」。表格应显示 1 行删除和 2 行新增，两列行号分别对应两版。对比只读取历史正文，可关闭对比并继续回放。[操作步骤](docs/user-guide.md#对比两个历史版本)
 
+- **Markdown 导入和导出。** 把下列示例保存为 `.md`，再从「导入/导出」选择该文件。应看到加粗标题、加粗正文和嵌套列表，且原有的历史修订仍在。
+
+  ~~~markdown
+  # 迁移记录
+
+  **已完成** Dopame 打包
+
+  - 核心功能
+    - 双窗口协作
+  ~~~
+
+  点「导出 Markdown」并保存 `.md` 文件，核对强调和列表。用 Timeslider 选择较早修订再导出，文件应只包含该版本。[操作步骤](docs/user-guide.md#markdown-导入和导出)
+
+- **将历史修订另存为新 Pad。** 在 Timeslider 选择需要保留的版本，点「另存为新 Pad」，输入未使用的名称并创建。新 Pad 应包含所选修订的正文和格式，从此版本开始自己的历史。源 Pad、后续正文和聊天不变；源聊天与旧修订不会复制。只读 Pad 不显示可用的创建操作。[操作步骤](docs/user-guide.md#将历史修订另存为新-pad)
+
 ## 与上游的使用差异
 
 - Dopame 版用适配的编辑器和历史页，保留 Etherpad 的文档、修订、协作和聊天数据。可用的快捷键和格式见使用手册。[编辑与历史](docs/user-guide.md#编辑协作和聊天)
-- 导入支持 HTML、TXT、DOCX 和 `.etherpad`。归档导入会创建新 Pad。实时 Pad 与历史修订都支持这四种格式以及 PDF 导出，文件经系统保存对话框写入所选位置。[导入与导出](docs/user-guide.md#导入与导出)
+- 导入支持 Markdown、HTML、TXT、DOCX 和 `.etherpad`。归档导入会创建新 Pad。实时 Pad 与历史修订都支持 Markdown、HTML、TXT、PDF、DOCX 和 Etherpad 归档导出，文件经系统保存对话框写入所选位置。[导入与导出](docs/user-guide.md#导入与导出)
+
+Markdown 转换使用 Marked 18.4.1，许可证随界面资源安装在 `THIRD-PARTY-LICENSES/marked-LICENSE.md`。
 - Dopame 应用内从首页打开分享链接。要让其他设备加入同一 Pad，双方须连接同一个共享服务。只读链接支持查看、回放和导出。[链接操作](docs/user-guide.md#通过链接与另一台设备协作)
 
 ### 在不同设备上编辑同一个 Pad

@@ -743,6 +743,7 @@ test('creates, formats, replays and exports a pad', {timeout: 180000}, async ({a
   await expect(window.getByRole('button', {name: '导出 HTML'})).toBeVisible()
   await window.getByRole('button', {name: '打开历史版本'}).click()
   await expect(window.locator('#revision-preview')).toContainText(remoteExcerpt)
+  await expect(window.getByRole('button', {name: '另存为新 Pad'})).toBeDisabled()
   assert.ok(await editor.evaluate(() => location.pathname.startsWith('/read-only/') && new URLSearchParams(location.hash.slice(1)).get('view') === 'timeslider'))
   await window.getByRole('button', {name: '返回实时 Pad'}).click()
   await expect(editor).toHaveAttribute('contenteditable', 'false')
@@ -822,6 +823,154 @@ test('creates, formats, replays and exports a pad', {timeout: 180000}, async ({a
   await window.getByRole('button', {name: '导入文件', exact: true}).click()
   await expect(editor.locator('ul > li strong')).toContainText('First revision retry')
   await expect(window.locator('#export-status')).toContainText(`${padId}.docx`)
+})
+
+test('imports and exports Markdown for the live Pad and a historical revision', {timeout: 180000}, async ({app}) => {
+  const window = app!
+  const padId = `markdown-${Date.now().toString(36)}`
+  const filename = `${padId}.md`
+  const exportName = `${padId}-export.md`
+  const markdown = [
+    '## 迁移说明',
+    '',
+    '包含 **加粗**、*斜体*、~~删除线~~ 和 <u>下划线</u>。',
+    '',
+    '- 第一项',
+    '  - 嵌套项',
+    '',
+    '1. 有序项',
+    '',
+    '<script>alert(1)</script>',
+  ].join('\n')
+  await waitUntilPadCanBeCreated(window)
+  await window.locator('body').evaluate((_body, {filename, markdown, exportName}) => {
+    // The VM's native file portal cannot accept scripted picker responses.
+    Object.assign(window, {
+      showOpenFilePicker: async () => [{getFile: async () => new File([markdown], filename, {type: 'text/markdown'})}],
+      showSaveFilePicker: async ({suggestedName}: {suggestedName: string}) => {
+        if (suggestedName !== filename) throw new Error(`Unexpected default filename: ${suggestedName}`)
+        return {
+          name: exportName,
+          createWritable: async () => ({
+            write: async (content: string) => {
+              const {fs} = await import('acde:fs')
+              await fs.writeFile('downloads', exportName, content, {create: 'new'})
+            },
+            close: async () => {},
+          }),
+        }
+      },
+    })
+  }, {filename, markdown, exportName})
+  await window.locator('#pad-name').fill(padId)
+  await window.getByRole('button', {name: '新建 Pad'}).click()
+  await acknowledgePadToken(window)
+  const editor = window.getByRole('textbox', {name: '文档正文'})
+  await editor.fill('原始版本')
+  await expect(window.locator('#sync-status')).toHaveAttribute('data-state', 'ready')
+
+  await window.getByRole('button', {name: '导入/导出'}).click()
+  await window.getByRole('button', {name: '选择导入文件'}).click()
+  await window.getByRole('button', {name: '导入文件', exact: true}).click()
+  await expect(editor.locator('strong').first()).toHaveText('迁移说明')
+  await expect(editor.locator('strong').last()).toHaveText('加粗')
+  await expect(editor.locator('em')).toHaveText('斜体')
+  await expect(editor.locator('u')).toHaveText('下划线')
+  await expect(editor.locator('ul ul li')).toHaveText('嵌套项')
+  await expect(editor.locator('ol > li')).toHaveText('有序项')
+  await expect(editor.locator('li')).toHaveCount(3)
+  await expect(editor.locator('script')).toHaveCount(0)
+  await expect(window.locator('#sync-status')).toHaveAttribute('data-state', 'ready')
+
+  await window.getByRole('button', {name: '导出 Markdown'}).click()
+  const livePreview = window.locator('#export-preview')
+  await expect(livePreview).toContainText('**加粗**')
+  await expect(livePreview).toContainText('- 第一项')
+  const expectedMarkdown = await livePreview.evaluate((preview) => preview.textContent)
+  await window.getByRole('button', {name: '下载文件'}).click()
+  await expect.poll(() => livePreview.evaluate(async (_preview, name) => {
+    const {fs} = await import('acde:fs')
+    return (await fs.readText('downloads', name).catch(() => null))?.text
+  }, exportName)).toBe(expectedMarkdown)
+  await window.getByRole('button', {name: '关闭导入导出'}).click()
+
+  await window.getByRole('button', {name: '打开历史版本'}).click()
+  await window.locator('#revision-slider').evaluate((element) => {
+    const slider = element as HTMLInputElement
+    slider.value = '1'
+    slider.dispatchEvent(new Event('input', {bubbles: true}))
+  })
+  await expect(window.locator('#revision-preview')).toHaveText('原始版本')
+  await window.getByRole('button', {name: '导出此修订 Markdown'}).click()
+  await expect(window.locator('#export-preview')).toHaveText('原始版本')
+  await expect(window.locator('#export-preview')).not.toContainText('迁移说明')
+})
+
+test('copies the selected historical revision into a new Pad without changing the source', {timeout: 180000}, async ({app}) => {
+  const window = app!
+  const padId = `revision-copy-${Date.now().toString(36)}`
+  const destination = `${padId}-snapshot`
+  const occupied = `${padId}-occupied`
+  await waitUntilPadCanBeCreated(window)
+  await window.locator('#pad-name').fill(padId)
+  await window.getByRole('button', {name: '新建 Pad'}).click()
+  await acknowledgePadToken(window)
+  const editor = window.getByRole('textbox', {name: '文档正文'})
+  await editor.fill('可恢复的旧稿')
+  await expect(window.locator('#sync-status')).toHaveAttribute('data-state', 'ready')
+  await editor.evaluate((element) => {
+    const range = document.createRange()
+    range.selectNodeContents(element)
+    const selected = getSelection()!
+    selected.removeAllRanges()
+    selected.addRange(range)
+  })
+  await window.getByRole('button', {name: '加粗'}).click()
+  await expect(editor.locator('strong')).toHaveText('可恢复的旧稿')
+  await expect(window.locator('#sync-status')).toHaveAttribute('data-state', 'ready')
+  await window.getByRole('button', {name: '打开历史版本'}).click()
+  await expect(window.locator('#revision-preview strong')).toHaveText('可恢复的旧稿')
+  const oldRevision = await window.locator('#revision-slider').evaluate((element) => (element as HTMLInputElement).value)
+  await window.getByRole('button', {name: '返回实时 Pad'}).click()
+  await editor.fill('后续新稿')
+  await expect(window.locator('#sync-status')).toHaveAttribute('data-state', 'ready')
+
+  await window.locator('body').evaluate(async (_body, {id}) => {
+    const response = await fetch('/dopame/api/pads', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({padId: id, mapper: `revision-copy-${id}`, name: 'Revision copy test'}),
+    })
+    if (!response.ok) throw new Error(`Could not create the conflict Pad: ${response.status}`)
+  }, {id: occupied})
+  const sourceBefore = await window.locator('body').evaluate(async (_body, id) => {
+    const response = await fetch(`/dopame/api/pads/${id}`)
+    return response.json()
+  }, padId)
+  await window.getByRole('button', {name: '打开历史版本'}).click()
+  await window.locator('#revision-slider').evaluate((element, value) => {
+    const slider = element as HTMLInputElement
+    slider.value = value
+    slider.dispatchEvent(new Event('input', {bubbles: true}))
+  }, oldRevision)
+  await expect(window.locator('#revision-preview strong')).toHaveText('可恢复的旧稿')
+  await window.getByRole('button', {name: '另存为新 Pad'}).click()
+  const nameField = window.getByLabel('新 Pad 名称')
+  await nameField.fill(occupied)
+  await window.getByRole('button', {name: '创建副本'}).click()
+  await expect(window.locator('#revision-copy-error')).toContainText('该名称已被使用')
+  await nameField.fill(destination)
+  await window.getByRole('button', {name: '创建副本'}).click()
+  await acknowledgePadToken(window)
+  await expect(window.getByRole('heading', {name: destination})).toBeVisible()
+  await expect(editor.locator('strong')).toHaveText('可恢复的旧稿')
+  await expect(editor).not.toContainText('后续新稿')
+  await expect(window.locator('#revision-slider')).toHaveAttribute('max', '1')
+  const sourceAfter = await window.locator('body').evaluate(async (_body, id) => {
+    const response = await fetch(`/dopame/api/pads/${id}`)
+    return response.json()
+  }, padId)
+  assert.deepEqual(sourceAfter, sourceBefore)
 })
 
 test('shows the insertion point and edits at the clicked position', async ({app}) => {

@@ -207,6 +207,7 @@ const state = {
   historyRevision: null,
   historyRequest: 0,
   historyText: null,
+  displayedRevision: null,
   emptyEditorPlaceholder: false,
 }
 const authorMapper = (() => {
@@ -951,6 +952,8 @@ async function switchPad(padId, {readOnlyId = null, deletionToken = null, editKe
   stopTimesliderPlayback()
   closeRevisionComparison()
   state.padId = name
+  state.displayedRevision = null
+  setHidden(copyRevisionModal, true)
   editor.contentEditable = String(!state.readOnlyId)
   editor.setAttribute('aria-readonly', String(!!state.readOnlyId))
   setHidden($('#import-actions'), !!state.readOnlyId)
@@ -2532,6 +2535,7 @@ async function openTimeslider(revision = null, {pushHistory = true} = {}) {
   setHidden(chatPanel, true)
   setHidden(historyPanel, false)
   $('#timeslider-pad-settings').disabled = !!state.readOnlyId
+  $('#timeslider-copy-revision').disabled = !!state.readOnlyId
   setHidden(exportPanel, true)
   setHidden(settingsPanel, true)
   setHidden(sharePanel, true)
@@ -2539,6 +2543,7 @@ async function openTimeslider(revision = null, {pushHistory = true} = {}) {
   showTimesliderSettings(false)
   applyHistorySettings(readHistorySettings())
   state.historyRevision = null
+  state.displayedRevision = null
   state.historyText = null
   updateTimesliderMarkers()
   const loaded = await loadRevision(Number(revisionSlider.value))
@@ -2651,6 +2656,7 @@ function returnToLivePad({updateUrl = true} = {}) {
   closeRevisionComparison()
   state.historyRequest++
   showTimesliderSettings(false)
+  setHidden(copyRevisionModal, true)
   setHidden(exportPanel, true)
   setHidden(settingsPanel, true)
   setHidden(sharePanel, true)
@@ -2688,6 +2694,7 @@ async function loadRevision(revision) {
     const value = await request(padUrl(`/revisions/${revision}?authors=1`))
     if (requestId !== state.historyRequest) return false
     revisionPreview.innerHTML = authorAwareHtml(value)
+    state.displayedRevision = revision
     const lines = value.text.replace(/\n$/, '').split('\n')
     updateLineNumbers(lines.length, historyLineNumbers)
     if (historyFollow.checked && state.historyText) {
@@ -2722,6 +2729,76 @@ async function loadRevision(revision) {
   }
 }
 
+const copyRevisionModal = $('#copy-revision-modal')
+const copyRevisionForm = $('#copy-revision-form')
+const copyRevisionName = $('#copy-revision-name')
+const copyRevisionError = $('#revision-copy-error')
+const copyRevisionSubmit = $('#confirm-copy-revision')
+const copyRevisionCancel = $('#cancel-copy-revision')
+let revisionToCopy
+
+function suggestedRevisionCopyName(padId, revision) {
+  const suffix = `-r${revision + 1}`
+  const prefix = padId.slice(0, 64 - suffix.length).replace(/-+$/, '')
+  return `${prefix}${suffix}`
+}
+
+$('#timeslider-copy-revision').addEventListener('click', () => {
+  if (state.readOnlyId) return
+  if (state.displayedRevision !== Number(revisionSlider.value)) {
+    showPadError(new Error(uiLanguage.get('请等待当前历史修订加载完成。')))
+    return
+  }
+  stopTimesliderPlayback()
+  revisionToCopy = state.displayedRevision
+  copyRevisionName.value = suggestedRevisionCopyName(state.padId, revisionToCopy)
+  uiLanguage.text($('#copy-revision-summary'), '副本将使用修订 {0} 的正文和格式。', revisionToCopy + 1)
+  copyRevisionError.textContent = ''
+  setHidden(copyRevisionModal, false)
+  copyRevisionName.focus()
+  copyRevisionName.select()
+})
+
+copyRevisionCancel.addEventListener('click', () => {
+  if (copyRevisionSubmit.disabled) return
+  setHidden(copyRevisionModal, true)
+  $('#timeslider-copy-revision').focus()
+})
+
+copyRevisionForm.addEventListener('submit', async (event) => {
+  event.preventDefault()
+  if (copyRevisionSubmit.disabled || state.readOnlyId) return
+  const padId = copyRevisionName.value.trim()
+  const controller = state.updatesController
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(padId)) {
+    uiLanguage.text(copyRevisionError, 'Pad 名称仅支持 1–64 位字母、数字、下划线和连字符。')
+    return
+  }
+  const revision = revisionToCopy
+  copyRevisionSubmit.disabled = true
+  copyRevisionCancel.disabled = true
+  copyRevisionError.textContent = ''
+  try {
+    await finishSaving()
+    if (state.updatesController !== controller || state.readOnlyId || copyRevisionModal.hidden) return
+    const result = await request(padUrl('/copy-revision'), {
+      method: 'POST',
+      body: JSON.stringify({padId, revision, ...identity()}),
+    })
+    rememberSharedEditKey(padId, result.editKey)
+    rememberPad(padId)
+    if (state.updatesController !== controller || copyRevisionModal.hidden) return
+    await openPad(padId, {deletionToken: result.deletionToken})
+    setHidden(copyRevisionModal, true)
+  } catch (error) {
+    if (error.status === 409) uiLanguage.text(copyRevisionError, '该名称已被使用，请选择新的 Pad 名称。')
+    else uiLanguage.text(copyRevisionError, '创建副本失败：{0}', error.message)
+  } finally {
+    copyRevisionSubmit.disabled = false
+    copyRevisionCancel.disabled = false
+  }
+})
+
 function restorePadViewFromUrl() {
   if (!state.padId) return
   const route = new URLSearchParams(location.hash.slice(1))
@@ -2747,6 +2824,7 @@ window.addEventListener('hashchange', restorePadViewFromUrl)
 const exportFormats = {
   html: ['HTML 导出', '.html'],
   text: ['纯文本导出', '.txt'],
+  markdown: ['Markdown 导出', '.md'],
   etherpad: ['Etherpad 归档', '.etherpad'],
   pdf: ['PDF 导出', '.pdf', true],
   docx: ['DOCX 导出', '.docx', true],
@@ -2831,7 +2909,9 @@ async function showExport(format, revision = null) {
   }
   let response
   try {
-    response = await request(padUrl(`/export/${format}?${query}`), {binary})
+    const endpointFormat = format === 'markdown' ? 'html' : format
+    response = await request(padUrl(`/export/${endpointFormat}?${query}`), {binary})
+    if (format === 'markdown') response = etherpadMarkdown.htmlToMarkdown(response)
   } catch (error) {
     if (state.export !== pending) return
     if (!binary) throw error
@@ -2861,7 +2941,7 @@ downloadButton.addEventListener('click', async () => {
   if (!state.export?.filename || state.export.content == null || downloadButton.disabled) return
   const {content, filename, format} = state.export
   if (typeof window.showSaveFilePicker !== 'function') {
-    const mime = {html: 'text/html;charset=utf-8', text: 'text/plain;charset=utf-8',
+    const mime = {html: 'text/html;charset=utf-8', text: 'text/plain;charset=utf-8', markdown: 'text/markdown;charset=utf-8',
       pdf: 'application/pdf', docx: docxMimeType, etherpad: 'application/x-etherpad'}
     const link = document.createElement('a')
     link.href = URL.createObjectURL(new Blob([content], {type: mime[format]}))
@@ -2895,9 +2975,10 @@ importFile.addEventListener('click', async () => {
   const controller = state.updatesController
   try {
     const [handle] = await showOpenFilePicker({types: [{
-      description: uiLanguage.get('导入 HTML、纯文本、DOCX 或 Etherpad 归档'),
+      description: uiLanguage.get('导入 HTML、纯文本、Markdown、DOCX 或 Etherpad 归档'),
       accept: {
         'text/html': ['.html', '.htm'], 'text/plain': ['.txt'],
+        'text/markdown': ['.md', '.markdown'],
         'application/x-etherpad': ['.etherpad'], [docxMimeType]: ['.docx'],
       },
     }]})
@@ -2971,9 +3052,16 @@ importFileButton.addEventListener('click', async () => {
       options = {headers: {'Content-Type': docxMimeType, 'X-Etherpad-Mapper': authorMapper}, body}
     } else {
       if (file.size > 1_000_000) throw new Error(uiLanguage.get('文件超过 1 MB'))
-      const content = await file.text()
+      const isMarkdown = /\.(?:md|markdown)$/i.test(file.name) || file.type === 'text/markdown'
+      let content
+      if (isMarkdown) {
+        try { content = new TextDecoder('utf-8', {fatal: true}).decode(await file.arrayBuffer()) }
+        catch { throw new Error(uiLanguage.get('无法读取 Markdown 文件，请确认文件使用 UTF-8 编码。')) }
+      } else content = await file.text()
       const format = /\.html?$/i.test(file.name) || file.type === 'text/html' ? 'html' : 'text'
-      options = {body: JSON.stringify({content, format, ...identity()})}
+      if (isMarkdown && !content.trim()) throw new Error(uiLanguage.get('Markdown 文件为空。'))
+      const imported = isMarkdown ? etherpadMarkdown.markdownToHtml(content) : content
+      options = {body: JSON.stringify({content: imported, format: isMarkdown ? 'markdown-html' : format, ...identity()})}
     }
     if (controller !== state.updatesController) return
     const result = await request(padUrl('/import'), {method: 'POST', ...options})
@@ -3070,6 +3158,10 @@ chatLoadOlder.addEventListener('click', () => {
 
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape' || event.defaultPrevented) return
+  if (!copyRevisionModal.hidden) {
+    event.preventDefault()
+    return copyRevisionCancel.click()
+  }
   if (!archiveModal.hidden) return closeArchiveImport()
   if (!clearAuthorshipModal.hidden) return closeAuthorshipModal()
   if (!$('#delete-confirm-modal').hidden) return $('#cancel-delete-pad').click()

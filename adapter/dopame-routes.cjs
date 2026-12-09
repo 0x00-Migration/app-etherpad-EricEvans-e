@@ -239,16 +239,29 @@ module.exports = (app, settings) => {
   app.get('/etherpad-icons.woff', (_req, res) => res.type('font/woff').send(etherpadIconsWoff))
   app.use('/editor-fonts', express.static(path.join(uiRoot, 'fonts')))
 
-  route(app, 'post', '/dopame/api/pads', async (req, res) => {
+  async function createPad(req, res) {
     const {padId, initialHtml} = req.body || {}
     if (!validPadId(padId)) throw new Error('Pad 名称仅支持 1–64 位字母、数字、下划线和连字符')
     if (initialHtml !== undefined && (typeof initialHtml !== 'string' || initialHtml.length > 1_000_000)) {
       throw new Error('Pad HTML is missing or too large')
     }
+    let source
+    if (req.params.padId) {
+      const {padId: sourceId} = req.params
+      const {revision} = req.body
+      if (!validPadId(sourceId) || !Number.isSafeInteger(revision) || revision < 0) throw new Error('Invalid source Pad or revision')
+      await rejectReadOnly(sourceId, req.body)
+      await writes.get(sourceId)
+      if (!await pads.doesPadExist(sourceId)) throw new Error('Pad does not exist')
+      const pad = await pads.getPad(sourceId)
+      if (revision > pad.getHeadRevisionNumber()) throw new Error('Revision does not exist')
+      source = {atext: await pad.getInternalRevisionAText(revision), pool: pad.pool}
+    }
+    const initialized = source || initialHtml !== undefined
     const authorId = await authorFor(req.body)
     const result = await writePad(padId, async () => {
       if (await pads.doesPadExist(padId)) {
-        if (initialHtml !== undefined) return {conflict: true}
+        if (initialized) return {conflict: true}
         if (!sharedAccess) return {created: false, deletionToken: null}
         const pad = await pads.getPad(padId)
         if (await pad.getRevisionAuthor(0) !== authorId) throw new Error('Open this Pad using its share link')
@@ -257,17 +270,21 @@ module.exports = (app, settings) => {
       }
       const {deletionToken} = await api.createPad(padId, '', authorId)
       try {
-        if (initialHtml !== undefined) {
+        if (initialized) {
           const pad = await pads.getPad(padId)
           const base = pad.atext
-          const next = await collectEditedText(pad, initialHtml, authorId)
+          const next = source ? changeset.makeAText(source.atext.text, changeset.mapAttribNumbers(source.atext.attribs, (index) => {
+            const attribute = source.pool.getAttrib(index)
+            if (!attribute) return false
+            return pad.pool.putAttrib(attribute[0] === 'author' ? ['author', authorId] : attribute)
+          })) : await collectEditedText(pad, initialHtml, authorId)
           const edit = makePatch({base, next, pool: pad.pool, changeset, AttributeMap, Builder})
           await pad.appendRevision(changeset.checkRep(edit), authorId)
         }
         const editKey = await sharedAccess?.issueEditKey(padId)
         return {created: true, deletionToken, editKey}
       } catch (error) {
-        if (initialHtml !== undefined) await api.deletePad(padId, deletionToken ?? undefined)
+        if (initialized) await api.deletePad(padId, deletionToken ?? undefined)
         throw error
       }
     })
@@ -279,7 +296,10 @@ module.exports = (app, settings) => {
       deletionToken: result.deletionToken,
       editKey: result.editKey,
     })
-  })
+  }
+
+  route(app, 'post', '/dopame/api/pads', createPad)
+  route(app, 'post', '/dopame/api/pads/:padId/copy-revision', createPad)
 
   route(app, 'get', '/dopame/api/pads/:padId/access', async (req, res) => {
     const padId = req.query.id || req.params.padId
@@ -809,6 +829,7 @@ module.exports = (app, settings) => {
       : req.body
     await rejectReadOnly(padId, identity)
     let html
+    let singleRevision = false
     if (isDocx) {
       if (!Buffer.isBuffer(req.body) || !req.body.length) throw new Error('Import file is missing or too large')
       const {docxBufferToHtml} = coreRequire('./node/utils/ImportDocxNative.ts')
@@ -822,14 +843,23 @@ module.exports = (app, settings) => {
     } else {
       const {content, format} = req.body || {}
       if (typeof content !== 'string' || content.length > 1_000_000) throw new Error('Import file is missing or too large')
-      if (format === 'html') html = content
+      if (format === 'html' || format === 'markdown-html') {
+        html = content
+        singleRevision = format === 'markdown-html'
+      }
       else if (format === 'text') {
         html = content.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replace(/\r\n?|\n/g, '<br>')
       } else throw new Error('Import format must be HTML, plain text or DOCX')
     }
     const authorId = await authorFor(identity, isDocx ? '' : 'Dopame User')
     const result = await writePad(padId, async () => {
-      await api.setHTML(padId, html, authorId)
+      if (singleRevision) {
+        if (!await pads.doesPadExist(padId)) throw new Error('Pad does not exist')
+        const pad = await pads.getPad(padId)
+        const next = await collectEditedText(pad, html, authorId)
+        await pad.appendRevision(makePatch({base: pad.atext, next, pool: pad.pool, changeset, AttributeMap, Builder}), authorId)
+        await updatePadClients(pad)
+      } else await api.setHTML(padId, html, authorId)
       return snapshot(padId)
     })
     padUpdates.notify(padId)

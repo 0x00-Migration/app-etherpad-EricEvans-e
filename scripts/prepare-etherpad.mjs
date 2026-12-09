@@ -136,6 +136,10 @@ async function prepare() {
   for (const file of ['PlayfairDisplay.ttf', 'OFL-PlayfairDisplay.txt']) {
     await fs.copyFile(path.join(projectRoot, 'assets', 'editor-fonts', file), path.join(fonts, file))
   }
+  const thirdPartyLicenses = path.join(ui, 'THIRD-PARTY-LICENSES')
+  await fs.mkdir(thirdPartyLicenses, {recursive: true})
+  await fs.copyFile(path.join(projectRoot, 'node_modules', 'marked', 'LICENSE'),
+    path.join(thirdPartyLicenses, 'marked-LICENSE.md'))
   const [html, sourceCss, languageScript, revisionDiffScript, redactionScript, appScript] = await Promise.all([
     fs.readFile(path.join(projectRoot, 'index.html'), 'utf8'),
     fs.readFile(path.join(projectRoot, 'src', 'main.css'), 'utf8'),
@@ -144,6 +148,15 @@ async function prepare() {
     fs.readFile(path.join(projectRoot, 'src', 'redacted-export.cjs'), 'utf8'),
     fs.readFile(path.join(projectRoot, 'src', 'main.js'), 'utf8'),
   ])
+  const markdownBundle = await upstreamRequire('esbuild').build({
+    entryPoints: [path.join(projectRoot, 'src', 'markdown.js')],
+    bundle: true,
+    format: 'iife',
+    globalName: 'etherpadMarkdown',
+    platform: 'browser',
+    target: 'es2022',
+    write: false,
+  })
   const {code: css} = await upstreamRequire('esbuild').transform(sourceCss, {
     loader: 'css',
     minify: false,
@@ -153,7 +166,8 @@ async function prepare() {
   if (!html.includes(stylesheetLink)) throw new Error('Etherpad HTML stylesheet link was not found')
   await Promise.all([
     fs.writeFile(path.join(ui, 'index.html'), html.replace(stylesheetLink, `<style class="etherpad-app-styles" media="not all">${css}</style>`)),
-    fs.writeFile(path.join(ui, 'app.js'), [languageScript, revisionDiffScript, redactionScript, appScript].map((source) => source.trimEnd()).join('\n\n')),
+    fs.writeFile(path.join(ui, 'app.js'), [languageScript, revisionDiffScript, redactionScript,
+      markdownBundle.outputFiles[0].text, appScript].map((source) => source.trimEnd()).join('\n\n')),
   ])
 }
 
