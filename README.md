@@ -75,7 +75,7 @@ acdev test tests/etherpad.e2e.ts --bail --timeout 180000
 
 光标、选区、连续空行和行尾空格的专项复测见使用手册。[编辑器复测](docs/user-guide.md#比赛验收)
 
-使用 acdev 1.2.3 在公开的 Dopame 1205 镜像上完成两轮本地复测。GitHub Actions 检查并构建 Linux 包，运行 Node.js 测试和单窗口 E2E。正式验收由主办方按截止时 `main` 的源码重建。[本地实测记录](docs/architecture.md#20261205-公开镜像) · [赛事规则索引](docs/competition-rules.md)
+五项核心功能在 Dopame 1205 镜像完成两轮本地复测，并在 1209 镜像通过桌面复测。GitHub Actions 检查并构建 Linux 包，运行 Node.js 测试和单窗口 E2E。正式验收由主办方按截止时 `main` 的源码重建。[1205 实测记录](docs/architecture.md#20261205-公开镜像) · [1209 实测记录](docs/architecture.md#20261209-评测镜像) · [赛事规则索引](docs/competition-rules.md)
 
 ## 新功能
 
@@ -130,6 +130,8 @@ ETHERPAD_SHARED_PORT=9001 \
 
 ## 总管
 
+2026-12-10 在 Dopame 1209 镜像上使用 `deepseek-ai/DeepSeek-V4.1-Flash` 复测。总管按控件名称完成五项核心功能，并通过自然语言直接调用全部六个应用 Actions。[1209 总管实测](docs/architecture.md#1209-总管实测)
+
 ### 总管能操作
 
 按「核心功能怎么验」走界面。Pad 名称和正文为文本框，加粗、列表、第二窗口和导出为具名按钮，「时间滑块」是滑块，「聊天消息」为文本框。系统保存对话框可按窗口标题识别。在使用默认文件名与位置时，可按 Enter 确认保存。
@@ -154,3 +156,4 @@ ETHERPAD_SHARED_PORT=9001 \
 ## AI 工具
 
 - 使用 OpenAI Codex 辅助移植、编写测试和核对构建流程。
+- 使用 `deepseek-ai/DeepSeek-V4.1-Flash` 复测 Dopame 总管的界面操作与 Actions 调用。

@@ -52,9 +52,9 @@ Windows 独立预览使用内嵌后端，可用于单窗口检查。完整的多
 
 实时 Pad 和 Timeslider 使用 Etherpad 的进程内转换器生成 PDF 和 DOCX。Dopame 使用系统文件选择器保存导出文件，缺少系统保存接口的浏览器使用标准下载。DOCX 导入复用上游的 Mammoth 转换器，解析后写入现有 Pad 修订。Dopame VM 已验证 DOCX 保存和导回，以及历史 PDF 只包含所选修订的文字。
 
-Markdown 使用 `marked` 将导入文本转换为应用 HTML，再经现有 HTML 导入路由写入新修订。导出从 Etherpad 的实时或指定历史 HTML 转换为 Markdown。`src/markdown.js` 统一处理标题、段落、常用强调、下划线、链接和嵌套列表；原始 HTML 在导入前转义，链接协议采用安全白名单。构建脚本用 Etherpad 依赖树中的 esbuild 打包浏览器解析器，并将 Marked 的 MIT 许可证复制到 `THIRD-PARTY-LICENSES/`。
+Markdown 使用 `marked` 在应用页面解析，转换后的 HTML 由 `POST /dopame/api/pads/:padId/import` 的 `markdown-html` 分支写入单条新修订。导出复用 Etherpad 的实时或历史 HTML。导入保留段落、强调、下划线和嵌套列表，Markdown 标题转为加粗行。除下划线标记外，原始 HTML 作为文字处理。链接经过协议检查后再交给 Etherpad 导入器。构建脚本用 esbuild 打包解析器，并随包附上 Marked 许可证。
 
-Timeslider 另存修订时将源 Pad、修订编号和目标名称交给后端。后端检查源 Pad 的编辑权限，将所选修订的文本属性映射到目标 Pad 的属性池，然后沿用已有创建流程处理重名、失败回滚和分享凭据。目标 Pad 获得独立的历史和聊天记录，内容使用所选修订的格式并归属创建副本的作者。
+Timeslider 使用 `POST /dopame/api/pads/:padId/copy-revision` 提交所选修订编号和目标名称。后端检查源 Pad 的编辑权限，将所选修订的文本属性映射到目标 Pad 的属性池，然后沿用已有创建流程处理重名、失败回滚和分享凭据。目标 Pad 获得独立的历史和聊天记录，内容使用所选修订的格式并归属创建副本的作者。
 
 PDF 遇到使用标准字体的中文片段时，嵌入随运行包分发的 Noto Sans SC 普通或粗体字形。斜体保留倾斜样式，英文字段继续使用上游字体。构建测试核对字体和 SIL Open Font License，导出测试检查嵌入字体及 Unicode 映射。[字体来源和许可证](../assets/pdf-fonts/README.md)
 
@@ -93,6 +93,13 @@ GitHub Actions 使用 Ubuntu 24.04、Node.js 24、Bun 1.4.5 和 acdev 1.2.3-ces.
 2026-12-10 在 `dopameos-20261209-1-x86_64.qcow2` 上安装以 `acdev 1.2.3-ces.11` 构建的 Linux x86-64 包。两项新增功能的专项 E2E 分别通过。使用系统文件选择器另行验证了 Markdown 导入和保存，读回文件后核对正文、强调、下划线和列表，并确认历史导出对应选中的修订。历史另存实测覆盖了重名提示、复制格式、独立修订记录和只读权限。
 
 同一安装包完成五项桌面复测。两窗分别编辑并收发聊天，Timeslider 回放到最新版本，HTML 和 TXT 经系统对话框保存并读回。关闭全部窗口后重新打开同一 Pad，正文、修订和聊天均可读取。
+
+#### 1209 总管实测
+
+2026-12-10，在同一镜像上测试提交 `e8db38e` 对应构建。Dopa 总管使用 `deepseek-ai/DeepSeek-V4.1-Flash`，普通对话返回预期文本。
+
+- **按控件名称操作。** 总管新建测试 Pad，将两行设为加粗无序列表，打开第二窗并同步编辑和双向聊天。Timeslider 从修订 1 播放至修订 8。通过系统对话框保存 HTML 和 TXT，读回两份文件均包含双窗同步后的正文，HTML 保留加粗和列表。
+- **直接调用 Actions。** 通过自然语言触发全部六个 Actions。格式化新建返回修订 2，播放从修订 1 到 2，对比返回新增 2 行、删除 1 个空行。核对第二窗已打开、两个窗口均收到聊天，以及 Downloads 中修订 2 的 HTML 和 TXT 可读。[动作与参数](../README.md#总管能调用)
 
 ### 20261205 公开镜像
 

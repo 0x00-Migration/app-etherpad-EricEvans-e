@@ -1,6 +1,6 @@
 # Star Hunter 赛事与 Etherpad 迁移索引
 
-核对日期为 2026-12-06。实施与验收以赛事官网、推荐项目清单、选手指南及 Dopame 开发文档的当前内容为准。
+赛事规则索引于 2026-12-06 核对，项目工具链记录于 2026-12-10 更新。实施与验收以赛事官网、推荐项目清单、选手指南及 Dopame 开发文档的当前内容为准。
 
 ## 官方文档与教程
 
@@ -67,11 +67,11 @@ Etherpad 卡片的完整提示为“编辑器是 iframe + contentEditable，先�
 - **页面 API**。运行时没有可读写的 iframe 文档，`confirm()` 恒为 false，`prompt()` 恒为 null；依赖功能需换成页面内操作和对话框。外部链接交系统浏览器，分享链接等须提供应用内打开入口。页面来源是 `http://acde.local`。
 - **验收可访问性**。按钮、链接、输入、下拉、列表项和对话框使用正确原生语义和可读名字，加载、错误和完成状态写成文字。双窗口按同一用户测试，验收检查页面语义而非屏幕坐标。
 
-### 当前工具版本的文件打包核验
+### 工具版本与文件打包核验
 
-CI 通过固定到 acdev 1.2.3 release commit 的官方安装脚本安装 CLI 和配套运行时。安装脚本版本 `a232e29dee61f971d0408ff337aef6436e86ed31`。
+2026-12-08 合入主办方的 CI 适配，GitHub Actions 使用官方 CES 安装脚本与 acdev `1.2.3-ces.7`。2026-12-10 的 Dopame 1209 桌面复测使用 `1.2.3-ces.11`。[CI 适配提交](https://github.com/0x00-Migration/app-etherpad-EricEvans-e/pull/1) · [1209 复测](architecture.md#20261209-评测镜像)
 
-2026-12-03 使用官网提供的 acdev 2.0.0 实测。配置检查通过，构建器拒绝含 `backend` 的项目。源码中这一限制也适用于 `--web-root`。比赛通知指定评测采用 acdev 1.2.3 稳定版，CI 及 README 均固定该版本。
+2026-12-03 使用 acdev 2.0.0 实测，配置检查通过，构建器拒绝含 `backend` 的项目，`--web-root` 也受此限制。当时按赛事通知使用 acdev 1.2.3 稳定版构建，CI 安装脚本固定于发布提交 `a232e29`。
 
 acdev 0.1.3 的 Backend 与 `acde.config.jsonc` 参考只列 `backend.entry`、`backend.port` 和应用的 `public`，没有说明 `backend.files`。对该版本做了最小项目检查：`acdev check` 接受 `backend.files`，但 `acdev build` 没把指定目录放进 `backend/`。因此 Etherpad 包把运行时归档和 UI 文件放在 `public/`，并在应用数据目录展开归档；仅配置 `backend.files` 不足以保证文件被打包。
 
